@@ -5,6 +5,7 @@
   const ACTIVE_MODE_KEY = "personal_travel_planner_active_mode_v1";
   const ARCHIVE_STORAGE_KEY = "personal_travel_planner_archive_v1";
   const AUTH_TOKEN_KEY = "personal_travel_planner_auth_token_v1";
+  const LOCAL_UPDATED_AT_KEY = "personal_travel_planner_local_updated_at_v1";
   const MAX_TRIP_DAYS = 60;
   const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -202,6 +203,11 @@
         // ignore storage quota errors
       }
     }
+    if (!isApplyingCloudSync) {
+      hasLocalEditSinceLoad = true;
+      setLocalUpdatedAt(new Date().toISOString());
+      scheduleCloudSync();
+    }
   }
 
   let currentMode = loadActiveMode();
@@ -309,6 +315,8 @@
     dateErrorHint: document.getElementById("dateErrorHint"),
     saveStatus: document.getElementById("saveStatus"),
     saveStatusText: document.getElementById("saveStatusText"),
+    cloudSyncStatus: document.getElementById("cloudSyncStatus"),
+    cloudPullBtn: document.getElementById("cloudPullBtn"),
     resetDataBtn: document.getElementById("resetDataBtn"),
 
     flightCard: document.getElementById("flightCard"),
@@ -764,20 +772,253 @@
     };
   }
 
+  let cloudSyncTimer = null;
+  let isApplyingCloudSync = false;
+  let hasLocalEditSinceLoad = false;
+  let initialCloudSyncDone = false;
+
+  function getLocalUpdatedAt() {
+    try {
+      return localStorage.getItem(LOCAL_UPDATED_AT_KEY) || "";
+    } catch {
+      return "";
+    }
+  }
+
+  function setLocalUpdatedAt(isoStr) {
+    try {
+      if (isoStr) localStorage.setItem(LOCAL_UPDATED_AT_KEY, isoStr);
+      else localStorage.removeItem(LOCAL_UPDATED_AT_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function setCloudSyncStatus(statusType, text) {
+    if (!el.cloudSyncStatus) return;
+    el.cloudSyncStatus.classList.remove("is-synced", "is-syncing", "is-offline");
+    if (statusType === "synced") el.cloudSyncStatus.classList.add("is-synced");
+    else if (statusType === "syncing") el.cloudSyncStatus.classList.add("is-syncing");
+    else if (statusType === "offline") el.cloudSyncStatus.classList.add("is-offline");
+    el.cloudSyncStatus.textContent = text;
+  }
+
+  function isCurrentBrowserEmpty() {
+    if (Array.isArray(archiveTrips) && archiveTrips.length > 0) return false;
+    const hasSchedules = Object.values(state.schedulesByDay || {}).some((arr) => Array.isArray(arr) && arr.length > 0);
+    if (
+      (state.title && state.title.trim()) ||
+      state.startDate ||
+      state.endDate ||
+      hasSchedules ||
+      (state.checklist && state.checklist.length > 0) ||
+      (state.expenses && state.expenses.length > 0) ||
+      state.flight?.confirmed ||
+      state.domesticTransport?.confirmed ||
+      state.rentalCar?.confirmed ||
+      Object.keys(state.hotels?.confirmedByKey || {}).length > 0
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  function buildCloudStoragePayload() {
+    const storage = {};
+    try {
+      Object.keys(localStorage).forEach((key) => {
+        if (key === AUTH_TOKEN_KEY || key === LOCAL_UPDATED_AT_KEY) return;
+        const val = localStorage.getItem(key);
+        if (val !== null) storage[key] = val;
+      });
+    } catch {
+      // ignore
+    }
+    return {
+      version: 2,
+      updatedAt: getLocalUpdatedAt() || new Date().toISOString(),
+      storage,
+    };
+  }
+
+  function applyCloudStoragePayload(payload, serverUpdatedAt) {
+    if (!payload || typeof payload !== "object") return false;
+    const storageMap =
+      payload.storage && typeof payload.storage === "object" && !Array.isArray(payload.storage)
+        ? payload.storage
+        : null;
+    if (!storageMap) return false;
+
+    isApplyingCloudSync = true;
+    clearTimeout(cloudSyncTimer);
+    try {
+      Object.keys(localStorage).forEach((key) => {
+        if (key !== AUTH_TOKEN_KEY && key !== LOCAL_UPDATED_AT_KEY) {
+          localStorage.removeItem(key);
+        }
+      });
+
+      Object.entries(storageMap).forEach(([key, val]) => {
+        if (!key || key === AUTH_TOKEN_KEY || key === LOCAL_UPDATED_AT_KEY || val === null || val === undefined) return;
+        const strVal = typeof val === "string" ? val : JSON.stringify(val);
+        try {
+          localStorage.setItem(key, strVal);
+        } catch {
+          try {
+            const obj = JSON.parse(strVal);
+            if (Array.isArray(obj)) {
+              const slim = obj.map((t) =>
+                t?.snapshot?.visual?.imageDataUrl
+                  ? { ...t, snapshot: { ...t.snapshot, visual: { ...t.snapshot.visual, imageDataUrl: "" } } }
+                  : t
+              );
+              localStorage.setItem(key, JSON.stringify(slim));
+            } else if (obj?.visual?.imageDataUrl) {
+              obj.visual.imageDataUrl = "";
+              localStorage.setItem(key, JSON.stringify(obj));
+            }
+          } catch {
+            // ignore unrecoverable single-key quota error
+          }
+        }
+      });
+
+      setLocalUpdatedAt(serverUpdatedAt || payload.updatedAt || new Date().toISOString());
+      currentMode = loadActiveMode();
+      archiveTrips = loadArchiveTrips();
+      state = loadState(currentMode);
+      hasLocalEditSinceLoad = false;
+      resetTransientUiState();
+      renderAll();
+      renderArchiveList();
+      return true;
+    } finally {
+      isApplyingCloudSync = false;
+    }
+  }
+
+  async function pullFromCloud({ manual = false } = {}) {
+    if (window.location.protocol === "file:") {
+      setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
+      return;
+    }
+    if (manual && el.cloudPullBtn) {
+      el.cloudPullBtn.disabled = true;
+    }
+    setCloudSyncStatus("syncing", "☁️ 동기화 중...");
+    try {
+      const res = await fetch("/api/cloud-sync");
+      if (!res.ok) {
+        if (res.status === 401) {
+          setCloudSyncStatus("offline", "🔒 인증 필요");
+          return;
+        }
+        throw new Error("클라우드 동기화 조회 실패");
+      }
+      const data = await res.json();
+      if (!data.configured) {
+        setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
+        if (manual) showToast("Supabase가 아직 설정되지 않아 로컬 저장 모드로 동작 중입니다.");
+        return;
+      }
+
+      if (!data.payload) {
+        setCloudSyncStatus("synced", "☁️ 클라우드 동기화됨");
+        if (manual) showToast("클라우드에 아직 저장된 일정이 없습니다.");
+        return;
+      }
+
+      const cloudTime = Date.parse(data.updated_at || data.payload?.updatedAt || "") || 0;
+      const localTime = Date.parse(getLocalUpdatedAt() || "") || 0;
+      const shouldApply = manual || (cloudTime > localTime) || (!localTime && isCurrentBrowserEmpty());
+
+      if (shouldApply) {
+        const applied = applyCloudStoragePayload(data.payload, data.updated_at);
+        if (applied) {
+          setCloudSyncStatus("synced", "☁️ 클라우드 동기화됨");
+          showToast(manual ? "클라우드의 최신 일정을 불러왔습니다!" : "클라우드에서 최신 일정을 동기화했습니다.");
+          return;
+        }
+      }
+
+      setCloudSyncStatus("synced", "☁️ 클라우드 동기화됨");
+      if (manual) showToast("이미 최신 상태입니다.");
+    } catch {
+      setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
+      if (manual) showToast("클라우드 연결에 실패했습니다. 로컬 데이터를 유지합니다.");
+    } finally {
+      if (manual && el.cloudPullBtn) {
+        el.cloudPullBtn.disabled = false;
+      }
+    }
+  }
+
+  async function pushToCloud() {
+    if (window.__isRestoring || isApplyingCloudSync || window.location.protocol === "file:") return;
+    setCloudSyncStatus("syncing", "☁️ 동기화 중...");
+    try {
+      const res = await fetch("/api/cloud-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ payload: buildCloudStoragePayload() }),
+      });
+      if (!res.ok) {
+        if (res.status === 401) {
+          setCloudSyncStatus("offline", "🔒 인증 필요");
+          return;
+        }
+        throw new Error("클라우드 업로드 실패");
+      }
+      const data = await res.json();
+      if (!data.ok || !data.configured) {
+        setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
+        return;
+      }
+      if (data.updated_at) {
+        setLocalUpdatedAt(data.updated_at);
+      }
+      hasLocalEditSinceLoad = false;
+      setCloudSyncStatus("synced", "☁️ 클라우드 동기화됨");
+    } catch {
+      setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
+    }
+  }
+
+  function scheduleCloudSync() {
+    if (window.__isRestoring || isApplyingCloudSync) return;
+    if (window.location.protocol === "file:") {
+      setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
+      return;
+    }
+    setCloudSyncStatus("syncing", "☁️ 동기화 중...");
+    clearTimeout(cloudSyncTimer);
+    cloudSyncTimer = setTimeout(() => {
+      pushToCloud();
+    }, 2500);
+  }
+
   async function checkAppAuthLock() {
-    if (window.location.protocol === "file:") return;
+    if (window.location.protocol === "file:") {
+      setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
+      return;
+    }
     try {
       const res = await fetch("/api/auth-status");
       if (!res.ok) return;
       const data = await res.json();
       if (data.lockEnabled && !data.authenticated) {
         setStoredAuthToken("");
+        setCloudSyncStatus("offline", "🔒 인증 대기");
         openAppLockModal();
       } else {
         closeAppLockModal();
+        if (!initialCloudSyncDone) {
+          initialCloudSyncDone = true;
+          pullFromCloud({ manual: false });
+        }
       }
     } catch {
-      // ignore transient network check errors
+      setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
     }
   }
 
@@ -991,8 +1232,15 @@
             updatedAt: new Date().toISOString(),
             snapshot: cloneTripSnapshot(state),
           };
+          // saveArchiveTrips가 내부에서 cloudSync를 재예약하므로 중복 방지를 위해 여기서는 플래그 유지
           saveArchiveTrips();
         }
+      }
+
+      if (!isApplyingCloudSync) {
+        hasLocalEditSinceLoad = true;
+        setLocalUpdatedAt(new Date().toISOString());
+        scheduleCloudSync();
       }
 
       el.saveStatus.classList.add("is-saving");
@@ -8386,7 +8634,16 @@
     el.startDate.defaultValue = "";
     el.endDate.defaultValue = "";
     renderAll();
+    hasLocalEditSinceLoad = true;
+    setLocalUpdatedAt(new Date().toISOString());
+    scheduleCloudSync();
   });
+
+  if (el.cloudPullBtn) {
+    el.cloudPullBtn.addEventListener("click", () => {
+      pullFromCloud({ manual: true });
+    });
+  }
 
   if (el.appLockForm) {
     el.appLockForm.addEventListener("submit", async (e) => {
@@ -8415,6 +8672,8 @@
         setStoredAuthToken(data.token || "");
         closeAppLockModal();
         showToast("비밀번호 인증이 완료되었습니다!");
+        initialCloudSyncDone = true;
+        pullFromCloud({ manual: false });
       } catch (err) {
         showHint(el.appLockError, err.message || "비밀번호 확인에 실패했습니다.");
         el.appLockPasswordInput?.focus();
@@ -8432,7 +8691,7 @@
   renderAll();
   checkAppAuthLock();
   window.addEventListener("beforeunload", () => {
-    if (window.__isRestoring) return;
+    if (window.__isRestoring || isApplyingCloudSync || !hasLocalEditSinceLoad) return;
     saveState();
   });
   window.addEventListener("pageshow", () => {

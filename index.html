@@ -12,7 +12,7 @@
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     crossorigin=""
   >
-  <link rel="stylesheet" href="./styles.css?v=24">
+  <link rel="stylesheet" href="./styles.css?v=25">
 </head>
 <body>
   <div class="app-shell">
@@ -39,6 +39,10 @@
           <span class="save-dot" aria-hidden="true"></span>
           <span id="saveStatusText">자동 저장됨</span>
         </div>
+        <span class="cloud-sync-status" id="cloudSyncStatus" role="status" aria-live="polite">☁️ 동기화 확인 중...</span>
+        <button type="button" class="btn-ghost btn-sm" id="cloudPullBtn" title="클라우드에 저장된 최신 일정 불러오기">
+          🔄 클라우드 최신 불러오기
+        </button>
         <button type="button" class="btn-ghost btn-sm" id="resetDataBtn" title="모든 여행 데이터 초기화">
           초기화
         </button>
@@ -1930,8 +1934,8 @@
   <div class="app-toast" id="appToast" hidden role="status" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="./holidays.js?v=24"></script>
-  <script src="./airports.js?v=24"></script>
-  <script src="./app.js?v=24"></script>
+  <script src="./holidays.js?v=25"></script>
+  <script src="./airports.js?v=25"></script>
+  <script src="./app.js?v=25"></script>
 </body>
 </html>

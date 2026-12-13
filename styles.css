@@ -202,6 +202,38 @@ body {
   transform: scale(1.35);
 }
 
+.cloud-sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 6px 11px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.cloud-sync-status.is-synced {
+  color: #15803d;
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.cloud-sync-status.is-syncing {
+  color: var(--primary-hover);
+  background: var(--primary-soft);
+  border-color: rgba(31, 111, 120, 0.25);
+}
+
+.cloud-sync-status.is-offline {
+  color: #92400e;
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
 /* 공통 카드 */
 .card {
   background: var(--surface);
@@ -4523,7 +4555,8 @@ button {
     font-size: 16.5px;
   }
 
-  .save-status {
+  .save-status,
+  .cloud-sync-status {
     padding: 5px 10px;
     font-size: 12px;
     flex: 0 0 auto;
