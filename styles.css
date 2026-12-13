@@ -5050,3 +5050,11 @@ button {
     flex-wrap: wrap;
   }
 }
+
+@media (max-width: 400px) {
+  .top-action-btn {
+    font-size: 11.5px;
+    padding: 0 6px;
+    gap: 4px;
+  }
+}

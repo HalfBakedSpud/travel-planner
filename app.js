@@ -1738,7 +1738,7 @@
     el.dayScheduleCount.hidden = false;
     el.toggleScheduleFormBtn.hidden = false;
     el.toggleScheduleFormBtn.setAttribute("aria-expanded", isScheduleFormOpen ? "true" : "false");
-    el.toggleScheduleFormBtn.textContent = isScheduleFormOpen ? "입력 폼 닫기 ▴" : "+ 수동 일정 직접 추가";
+    el.toggleScheduleFormBtn.textContent = isScheduleFormOpen ? "입력 폼 닫기 ▲" : "+ 수동 일정 직접 추가";
     el.scheduleForm.hidden = !isScheduleFormOpen;
 
     const dayKey = String(state.activeDay);
