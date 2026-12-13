@@ -1,0 +1,1937 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>여행 플래너</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  >
+  <link rel="stylesheet" href="./styles.css?v=21">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 상단 헤더 -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">✈</span>
+        <span class="brand-name">여행 플래너</span>
+      </div>
+      <div class="top-bar-actions">
+        <button type="button" class="btn-ghost btn-sm" id="exportMobileHtmlBtn" title="오프라인에서도 볼 수 있는 단일 모바일 HTML 파일로 저장">
+          📱 모바일 일정표 HTML 저장
+        </button>
+        <button type="button" class="btn-ghost btn-sm" id="copyKakaoSummaryBtn" title="카카오톡 공유용 일정·경비 요약 복사">
+          💬 카톡 요약 복사
+        </button>
+        <button type="button" class="btn-ghost btn-sm" id="openArchiveBtn">
+          📂 내 여행 보관함 (<span id="archiveCountBadge">0</span>개)
+        </button>
+        <button type="button" class="btn-primary btn-sm" id="saveTripToArchiveBtn">
+          💾 현재 일정 저장
+        </button>
+        <div class="save-status" id="saveStatus" role="status" aria-live="polite">
+          <span class="save-dot" aria-hidden="true"></span>
+          <span id="saveStatusText">자동 저장됨</span>
+        </div>
+        <button type="button" class="btn-ghost btn-sm" id="resetDataBtn" title="모든 여행 데이터 초기화">
+          초기화
+        </button>
+      </div>
+    </header>
+
+    <!-- 해외여행 / 국내여행 모드 전환 배너 + 편집 중 배지 -->
+    <div class="mode-and-editing-bar">
+      <div class="trip-mode-banner" role="tablist" aria-label="여행 모드 선택">
+        <button
+          type="button"
+          class="trip-mode-btn is-active"
+          id="modeOverseasBtn"
+          data-trip-mode="overseas"
+          role="tab"
+          aria-selected="true"
+        >
+          ✈️ 해외여행 플래너
+        </button>
+        <button
+          type="button"
+          class="trip-mode-btn"
+          id="modeDomesticBtn"
+          data-trip-mode="domestic"
+          role="tab"
+          aria-selected="false"
+        >
+          🚗 국내여행 플래너
+        </button>
+      </div>
+
+      <div class="editing-trip-banner" id="editingTripBanner" hidden>
+        <span class="editing-trip-badge">
+          편집 중: <strong id="editingTripName"></strong>
+        </span>
+        <button type="button" class="btn-ghost btn-xs" id="startNewTripBtn">
+          + 새 여행 시작
+        </button>
+      </div>
+    </div>
+
+    <!-- 여행 기본 정보 -->
+    <section class="card trip-info-card" aria-labelledby="tripInfoHeading">
+      <h1 id="tripInfoHeading" class="sr-only">여행 기본 정보</h1>
+      <div class="trip-info-grid">
+        <div class="field-group field-title">
+          <label for="tripTitle" class="field-label">여행 제목</label>
+          <input
+            type="text"
+            id="tripTitle"
+            class="input-title"
+            placeholder="예: 제주도 3박 4일 힐링 여행"
+            autocomplete="off"
+          >
+        </div>
+
+        <div class="trip-dates-wrap" id="tripDatesWrap">
+          <div class="field-group field-date">
+            <label for="startDateTrigger" class="field-label">출발일</label>
+            <div class="date-picker-field">
+              <button
+                type="button"
+                id="startDateTrigger"
+                class="input-base date-trigger is-placeholder"
+                aria-haspopup="dialog"
+                aria-expanded="false"
+                aria-controls="koreanCalendarPopover"
+              >
+                <span class="date-trigger-text" id="startDateText">출발일 선택</span>
+                <span class="date-trigger-icon" aria-hidden="true">📅</span>
+              </button>
+              <button type="button" class="date-clear-btn" id="clearStartDateBtn" aria-label="출발일 지우기" hidden>×</button>
+            </div>
+            <input type="hidden" id="startDate" autocomplete="off">
+          </div>
+          <span class="date-separator" aria-hidden="true">~</span>
+          <div class="field-group field-date">
+            <label for="endDateTrigger" class="field-label">도착일</label>
+            <div class="date-picker-field">
+              <button
+                type="button"
+                id="endDateTrigger"
+                class="input-base date-trigger is-placeholder"
+                aria-haspopup="dialog"
+                aria-expanded="false"
+                aria-controls="koreanCalendarPopover"
+              >
+                <span class="date-trigger-text" id="endDateText">도착일 선택</span>
+                <span class="date-trigger-icon" aria-hidden="true">📅</span>
+              </button>
+              <button type="button" class="date-clear-btn" id="clearEndDateBtn" aria-label="도착일 지우기" hidden>×</button>
+            </div>
+            <input type="hidden" id="endDate" autocomplete="off">
+          </div>
+          <div class="duration-badge is-empty" id="tripDuration" aria-live="polite">
+            출발일과 도착일을 선택해 주세요
+          </div>
+
+          <div class="field-group field-adults">
+            <span class="field-label" id="adultsLabel">여행 인원 (성인)</span>
+            <div class="adults-stepper" role="group" aria-labelledby="adultsLabel">
+              <button type="button" class="stepper-btn" id="adultsDecreaseBtn" aria-label="성인 인원 감소">−</button>
+              <span class="stepper-value" id="adultsValue" aria-live="polite">1명</span>
+              <button type="button" class="stepper-btn" id="adultsIncreaseBtn" aria-label="성인 인원 증가">+</button>
+            </div>
+          </div>
+
+          <!-- 대한민국 공휴일 표시 커스텀 달력 팝업 -->
+          <div
+            class="kr-calendar-popover"
+            id="koreanCalendarPopover"
+            role="dialog"
+            aria-modal="false"
+            aria-label="여행 날짜 선택 달력"
+            hidden
+          >
+            <div class="kr-cal-header">
+              <button type="button" class="kr-cal-nav-btn" id="calPrevMonthBtn" aria-label="이전 달">◀</button>
+              <div class="kr-cal-title-wrap">
+                <strong class="kr-cal-month-title" id="calMonthTitle">2026년 12월</strong>
+                <span class="kr-cal-step-hint" id="calStepHint">출발일을 선택해 주세요</span>
+              </div>
+              <button type="button" class="kr-cal-nav-btn" id="calNextMonthBtn" aria-label="다음 달">▶</button>
+            </div>
+            <div class="kr-cal-weekdays" aria-hidden="true">
+              <span class="is-sun">일</span>
+              <span>월</span>
+              <span>화</span>
+              <span>수</span>
+              <span>목</span>
+              <span>금</span>
+              <span class="is-sat">토</span>
+            </div>
+            <div class="kr-cal-grid" id="calDaysGrid"></div>
+            <div class="kr-cal-footer">
+              <button type="button" class="btn-ghost btn-sm" id="calTodayBtn">오늘</button>
+              <div class="kr-cal-footer-right">
+                <button type="button" class="btn-ghost btn-sm" id="calClearBtn">날짜 비우기</button>
+                <button type="button" class="btn-primary btn-sm" id="calCloseBtn">닫기</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 귀국 다음 날 출근 고려 토글 -->
+      <div class="workday-bar" id="workdayBar">
+        <label class="workday-toggle-label" for="nextDayWorkdayToggle">
+          <input type="checkbox" id="nextDayWorkdayToggle" class="workday-checkbox">
+          <span class="workday-switch" aria-hidden="true"></span>
+          <span class="workday-label-text">다음 날 출근 <small>(심야·새벽 귀국 제외)</small></span>
+        </label>
+        <span class="workday-status-badge" id="workdayStatusBadge" aria-live="polite">
+          도착일을 선택하면 다음 날 출근 여부를 자동 판별합니다
+        </span>
+      </div>
+      <p class="field-hint error-hint" id="dateErrorHint" hidden></p>
+    </section>
+
+    <!-- 항공권 조회 및 확정 (해외여행 모드) -->
+    <section class="card flight-card" id="flightCard" aria-labelledby="flightHeading">
+      <div class="card-header">
+        <div class="card-header-main-col">
+          <div class="card-title-status-row">
+            <h2 id="flightHeading" class="card-title">항공권 조회 및 확정</h2>
+            <span class="count-pill flight-status-pill" id="flightStatusPill">미확정</span>
+          </div>
+          <p class="card-subtitle" id="flightDateSummary">상단에서 출발일과 도착일을 입력하면 자동 연동됩니다.</p>
+          <p class="collapsed-summary-line" id="flightCollapsedSummary" hidden></p>
+        </div>
+        <button
+          type="button"
+          class="btn-section-collapse"
+          id="flightCollapseBtn"
+          aria-expanded="true"
+          aria-controls="flightCardBody"
+        >
+          접기 ▲
+        </button>
+      </div>
+
+      <div class="card-collapse-body" id="flightCardBody">
+      <!-- 1. 항공권 조건 입력 및 외부 조회 -->
+      <div class="flight-search-block">
+        <div class="airport-row">
+          <div class="field-group">
+            <label for="departureAirport" class="field-label">출발 공항</label>
+            <div class="airport-combobox" id="departureCombobox">
+              <input
+                type="text"
+                id="departureAirport"
+                class="input-base"
+                placeholder="도시, 나라, 영문명 또는 3자리 코드 (예: 인천, ICN)"
+                autocomplete="off"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded="false"
+                aria-controls="departureDropdown"
+              >
+              <ul class="airport-dropdown" id="departureDropdown" role="listbox" aria-label="출발 공항 추천 목록" hidden></ul>
+            </div>
+          </div>
+
+          <span class="route-arrow" aria-hidden="true">→</span>
+
+          <div class="field-group">
+            <label for="arrivalAirport" class="field-label">도착 공항</label>
+            <div class="airport-combobox" id="arrivalCombobox">
+              <input
+                type="text"
+                id="arrivalAirport"
+                class="input-base"
+                placeholder="도시, 나라, 영문명 또는 3자리 코드 (예: 파리, NRT)"
+                autocomplete="off"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded="false"
+                aria-controls="arrivalDropdown"
+              >
+              <ul class="airport-dropdown" id="arrivalDropdown" role="listbox" aria-label="도착 공항 추천 목록" hidden></ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="flight-search-actions" role="group" aria-label="외부 항공권 사이트 조회">
+          <button type="button" class="btn-outline-flight" data-flight-provider="google">
+            <span>구글 항공권 조회</span>
+            <span class="external-icon" aria-hidden="true">↗</span>
+          </button>
+          <button type="button" class="btn-outline-flight" data-flight-provider="skyscanner">
+            <span>스카이스캐너 조회</span>
+            <span class="external-icon" aria-hidden="true">↗</span>
+          </button>
+          <button type="button" class="btn-outline-flight" data-flight-provider="naver">
+            <span>네이버 항공권 조회</span>
+            <span class="external-icon" aria-hidden="true">↗</span>
+          </button>
+        </div>
+        <p class="field-hint error-hint" id="flightSearchHint" hidden></p>
+
+        <!-- AI 맞춤 가성비 항공권 추천 영역 -->
+        <div class="ai-recommend-section">
+          <button type="button" class="btn-ai-recommend" id="aiRecommendBtn">
+            <span aria-hidden="true">✨</span>
+            <span id="aiRecommendBtnText">AI 맞춤 가성비 항공권 추천받기</span>
+          </button>
+
+          <!-- 스카이스캐너·네이버 항공권 스크린샷 AI 비교 패널 -->
+          <div class="screenshot-panel" id="screenshotPanel">
+            <div class="screenshot-panel-header">
+              <div class="screenshot-panel-title-wrap">
+                <span aria-hidden="true">📸</span>
+                <strong class="screenshot-panel-title">스카이스캐너·네이버 항공권 스크린샷으로 AI 비교하기</strong>
+              </div>
+              <div class="screenshot-panel-meta">
+                <span class="screenshot-count" id="screenshotCountText">0 / 6장</span>
+                <button type="button" class="btn-ghost btn-xs" id="clearScreenshotsBtn" hidden>전체 삭제</button>
+              </div>
+            </div>
+
+            <div
+              class="screenshot-dropzone"
+              id="screenshotDropzone"
+              tabindex="0"
+              role="region"
+              aria-label="항공권 스크린샷 첨부 영역"
+            >
+              <input
+                type="file"
+                id="screenshotFileInput"
+                accept="image/*"
+                multiple
+                hidden
+              >
+              <p class="dropzone-main-text">
+                스크린샷을 여기로 끌어다 놓거나, 캡처 후 어디서든 <kbd>Ctrl + V</kbd>로 붙여넣으세요
+              </p>
+              <div class="dropzone-actions">
+                <button type="button" class="btn-ghost btn-sm" id="selectScreenshotBtn">파일 선택 (최대 6장)</button>
+                <span class="dropzone-sub-text">PNG, JPG, WEBP 지원 · 여러 장 동시 비교 가능</span>
+              </div>
+            </div>
+
+            <ul class="screenshot-thumb-grid" id="screenshotThumbGrid" aria-label="첨부된 스크린샷 목록" hidden></ul>
+
+            <button type="button" class="btn-ai-screenshot" id="analyzeScreenshotsBtn" disabled>
+              <span aria-hidden="true">✨</span>
+              <span id="analyzeScreenshotsBtnText">올린 스크린샷으로 AI 가성비 분석하기</span>
+            </button>
+          </div>
+
+          <div class="ai-loading-box" id="aiRecommendLoading" hidden role="status" aria-live="polite">
+            <span class="ai-spinner" aria-hidden="true"></span>
+            <div class="ai-loading-copy">
+              <strong id="aiLoadingTitle">실시간 항공편 조회 및 AI 가성비 분석 중...</strong>
+              <span id="aiLoadingDesc">일정·비행 시간·가격을 종합해 최적의 1~5위 항공편을 찾고 있습니다.</span>
+            </div>
+          </div>
+
+          <p class="field-hint error-hint" id="aiRecommendError" hidden></p>
+
+          <div class="ai-results-wrap" id="aiResultsWrap" hidden>
+            <div class="ai-results-header">
+              <div class="ai-results-heading">
+                <h3 class="ai-results-title" id="aiResultsTitle">AI 맞춤 가성비 추천 TOP 5</h3>
+                <p class="ai-results-summary" id="aiResultsSummary"></p>
+              </div>
+              <div class="ai-results-controls">
+                <span class="count-pill" id="aiResultsMeta"></span>
+                <button
+                  type="button"
+                  class="btn-ai-toggle"
+                  id="aiResultsToggleBtn"
+                  aria-expanded="true"
+                  aria-controls="aiRecommendList"
+                >
+                  목록 접기 ▴
+                </button>
+              </div>
+            </div>
+            <ul class="ai-recommend-list" id="aiRecommendList" aria-label="AI 추천 항공권 목록"></ul>
+          </div>
+        </div>
+      </div>
+
+      <hr class="section-divider">
+
+      <!-- 2. 확정 항공편 메모 및 경비 연동 -->
+      <div class="flight-confirm-block">
+        <div class="sub-block-header">
+          <h3 class="sub-block-title">확정 항공편 메모</h3>
+          <span class="sub-block-caption">총액을 입력해 확정하면 경비 기록장에 자동 반영됩니다.</span>
+        </div>
+
+        <!-- 확정된 항공편 고정 표시 영역 -->
+        <div class="confirmed-flight-box" id="confirmedFlightBox" hidden>
+          <div class="confirmed-flight-main">
+            <div class="confirmed-flight-top">
+              <span class="confirmed-route-badge" id="confirmedRouteBadge">ICN → NRT</span>
+              <strong class="confirmed-airline" id="confirmedAirlineText">항공사</strong>
+            </div>
+            <div class="confirmed-flight-meta">
+              <span class="confirmed-meta-item" id="confirmedOutboundText"></span>
+              <span class="confirmed-meta-item" id="confirmedInboundText"></span>
+            </div>
+          </div>
+          <div class="confirmed-flight-side">
+            <div class="confirmed-price-wrap">
+              <strong class="confirmed-price" id="confirmedPriceText"></strong>
+              <span class="confirmed-price-sub" id="confirmedPricePerPerson" hidden></span>
+            </div>
+            <div class="confirmed-flight-actions">
+              <a
+                href="#"
+                class="action-chip action-chip-link"
+                id="confirmedGoogleFlightsLink"
+                target="_blank"
+                rel="noopener noreferrer"
+                hidden
+              >구글 항공권 확인 ↗</a>
+              <button type="button" class="action-chip" id="editConfirmedFlightBtn">수정</button>
+              <button type="button" class="action-chip is-danger" id="clearConfirmedFlightBtn">확정 해제</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 확정 항공편 입력 폼 -->
+        <form class="flight-confirm-form" id="flightConfirmForm" novalidate>
+          <div class="flight-confirm-grid">
+            <div class="field-group">
+              <label for="flightAirline" class="field-label">항공사명</label>
+              <input
+                type="text"
+                id="flightAirline"
+                class="input-base"
+                placeholder="예: 대한항공, 제주항공"
+                autocomplete="off"
+              >
+            </div>
+            <div class="field-group">
+              <label for="flightOutboundTime" class="field-label">가는 편 시간</label>
+              <input
+                type="text"
+                id="flightOutboundTime"
+                class="input-base"
+                placeholder="예: 09:30 → 11:50"
+                autocomplete="off"
+              >
+            </div>
+            <div class="field-group">
+              <label for="flightInboundTime" class="field-label">오는 편 시간</label>
+              <input
+                type="text"
+                id="flightInboundTime"
+                class="input-base"
+                placeholder="예: 18:10 → 20:40"
+                autocomplete="off"
+              >
+            </div>
+            <div class="field-group">
+              <label for="flightPrice" class="field-label">항공권 총액 (원)</label>
+              <input
+                type="number"
+                id="flightPrice"
+                class="input-base input-amount"
+                placeholder="예: 350000"
+                min="0"
+                step="1000"
+                inputmode="numeric"
+              >
+            </div>
+          </div>
+
+          <div class="flight-confirm-footer">
+            <p class="field-hint error-hint" id="flightConfirmHint" hidden></p>
+            <div class="flight-confirm-buttons">
+              <button type="button" class="btn-ghost" id="cancelFlightEditBtn" hidden>취소</button>
+              <button type="submit" class="btn-primary">항공편 확정 및 경비 반영</button>
+            </div>
+          </div>
+        </form>
+      </div>
+      </div>
+    </section>
+
+    <!-- 국내여행 전용: 이동수단 조회 및 확정 -->
+    <section class="card domestic-transport-card" id="domesticTransportCard" aria-labelledby="domTransportHeading" hidden>
+      <div class="card-header">
+        <div class="card-header-main-col">
+          <div class="card-title-status-row">
+            <h2 id="domTransportHeading" class="card-title">이동수단 조회 및 확정</h2>
+            <span class="count-pill flight-status-pill" id="domTransportStatusPill">미확정</span>
+          </div>
+          <p class="card-subtitle" id="domTransportDateSummary">상단에서 출발일과 도착일을 선택하면 자동 연동됩니다.</p>
+          <p class="collapsed-summary-line" id="domTransportCollapsedSummary" hidden></p>
+        </div>
+        <button
+          type="button"
+          class="btn-section-collapse"
+          id="domTransportCollapseBtn"
+          aria-expanded="true"
+          aria-controls="domTransportCardBody"
+        >
+          접기 ▲
+        </button>
+      </div>
+
+      <div class="card-collapse-body" id="domTransportCardBody">
+      <!-- 4가지 국내 이동수단 탭 -->
+      <div class="dom-transport-tabs" id="domTransportTabs" role="tablist" aria-label="국내 이동수단 선택">
+        <button type="button" class="dom-transport-tab is-active" data-dom-tab="car" role="tab" aria-selected="true">🚗 자차 / 렌터카</button>
+        <button type="button" class="dom-transport-tab" data-dom-tab="train" role="tab" aria-selected="false">🚄 KTX / SRT 기차</button>
+        <button type="button" class="dom-transport-tab" data-dom-tab="bus" role="tab" aria-selected="false">🚌 고속 / 시외버스</button>
+        <button type="button" class="dom-transport-tab" data-dom-tab="domestic_flight" role="tab" aria-selected="false">✈️ 국내선 항공</button>
+      </div>
+
+      <!-- 탭별 조회 영역 -->
+      <div class="dom-tab-body">
+        <!-- 1) 자차 / 렌터카 -->
+        <div class="dom-tab-panel" id="domPanelCar">
+          <div class="dom-car-subtoggle" id="domCarSubToggle" role="group" aria-label="자차 또는 렌트카 선택">
+            <button type="button" class="dom-car-subbtn is-active" data-dom-car-mode="own" aria-pressed="true">
+              🚘 내 자차 이용
+            </button>
+            <button type="button" class="dom-car-subbtn" data-dom-car-mode="rental" aria-pressed="false">
+              🔑 렌트카 대여 추천
+            </button>
+          </div>
+          <div class="airport-row">
+            <div class="field-group">
+              <label for="domCarOrigin" class="field-label">출발지</label>
+              <input type="text" id="domCarOrigin" class="input-base" placeholder="예: 서울, 안양, 수원" autocomplete="off">
+            </div>
+            <span class="route-arrow" aria-hidden="true">→</span>
+            <div class="field-group">
+              <label for="domCarDest" class="field-label">도착지 (여행지)</label>
+              <input type="text" id="domCarDest" class="input-base" placeholder="예: 강릉, 경주, 여수, 태안" autocomplete="off">
+            </div>
+          </div>
+          <div class="dom-external-actions">
+            <a href="https://map.naver.com/p/directions/-/-/-/car" target="_blank" rel="noopener noreferrer" class="btn-outline-flight">
+              <span>네이버 지도 길찾기</span><span class="external-icon" aria-hidden="true">↗</span>
+            </a>
+            <a href="https://map.kakao.com/" target="_blank" rel="noopener noreferrer" class="btn-outline-flight">
+              <span>카카오맵 길찾기</span><span class="external-icon" aria-hidden="true">↗</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- 2) KTX / SRT 기차 -->
+        <div class="dom-tab-panel" id="domPanelTrain" hidden>
+          <div class="airport-row">
+            <div class="field-group">
+              <label for="domTrainOrigin" class="field-label">출발역</label>
+              <input type="text" id="domTrainOrigin" class="input-base" placeholder="예: 서울역, 수서역, 용산역" autocomplete="off">
+            </div>
+            <span class="route-arrow" aria-hidden="true">→</span>
+            <div class="field-group">
+              <label for="domTrainDest" class="field-label">도착역</label>
+              <input type="text" id="domTrainDest" class="input-base" placeholder="예: 강릉역, 부산역, 여수엑스포역" autocomplete="off">
+            </div>
+          </div>
+          <div class="dom-external-actions">
+            <a href="https://www.letskorail.com/" target="_blank" rel="noopener noreferrer" class="btn-outline-flight">
+              <span>레츠코레일 조회</span><span class="external-icon" aria-hidden="true">↗</span>
+            </a>
+            <a href="https://etk.srail.kr/" target="_blank" rel="noopener noreferrer" class="btn-outline-flight">
+              <span>SRT 조회</span><span class="external-icon" aria-hidden="true">↗</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- 3) 고속 / 시외버스 -->
+        <div class="dom-tab-panel" id="domPanelBus" hidden>
+          <div class="airport-row">
+            <div class="field-group">
+              <label for="domBusOrigin" class="field-label">출발 터미널</label>
+              <input type="text" id="domBusOrigin" class="input-base" placeholder="예: 서울고속터미널, 동서울터미널" autocomplete="off">
+            </div>
+            <span class="route-arrow" aria-hidden="true">→</span>
+            <div class="field-group">
+              <label for="domBusDest" class="field-label">도착 터미널</label>
+              <input type="text" id="domBusDest" class="input-base" placeholder="예: 속초고속터미널, 전주터미널" autocomplete="off">
+            </div>
+          </div>
+          <div class="dom-external-actions">
+            <a href="https://www.kobus.co.kr/" target="_blank" rel="noopener noreferrer" class="btn-outline-flight">
+              <span>코버스 (고속버스)</span><span class="external-icon" aria-hidden="true">↗</span>
+            </a>
+            <a href="https://txbus.t-money.co.kr/" target="_blank" rel="noopener noreferrer" class="btn-outline-flight">
+              <span>티머니GO · 시외버스</span><span class="external-icon" aria-hidden="true">↗</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- 4) 국내선 항공 -->
+        <div class="dom-tab-panel" id="domPanelFlight" hidden>
+          <div class="airport-row">
+            <div class="field-group">
+              <label for="domFlightOrigin" class="field-label">국내 출발 공항</label>
+              <input type="text" id="domFlightOrigin" class="input-base" list="domesticAirportsList" placeholder="예: GMP - 서울 김포" autocomplete="off">
+            </div>
+            <span class="route-arrow" aria-hidden="true">→</span>
+            <div class="field-group">
+              <label for="domFlightDest" class="field-label">국내 도착 공항</label>
+              <input type="text" id="domFlightDest" class="input-base" list="domesticAirportsList" placeholder="예: CJU - 제주" autocomplete="off">
+            </div>
+            <datalist id="domesticAirportsList">
+              <option value="GMP - 서울 김포"></option>
+              <option value="CJU - 제주"></option>
+              <option value="PUS - 부산 김해"></option>
+              <option value="CJJ - 청주"></option>
+              <option value="KWJ - 광주"></option>
+              <option value="USN - 울산"></option>
+              <option value="TAE - 대구"></option>
+              <option value="RSU - 여수"></option>
+              <option value="ICN - 인천"></option>
+              <option value="MWX - 무안"></option>
+              <option value="KPO - 포항경주"></option>
+              <option value="WJU - 원주"></option>
+              <option value="HIN - 사천"></option>
+              <option value="KUV - 군산"></option>
+              <option value="YNY - 양양"></option>
+            </datalist>
+          </div>
+          <div class="dom-external-actions">
+            <button type="button" class="btn-outline-flight" data-dom-flight-provider="naver">
+              <span>네이버 항공권 조회</span><span class="external-icon" aria-hidden="true">↗</span>
+            </button>
+            <button type="button" class="btn-outline-flight" data-dom-flight-provider="skyscanner">
+              <span>스카이스캐너 조회</span><span class="external-icon" aria-hidden="true">↗</span>
+            </button>
+          </div>
+        </div>
+        <p class="field-hint error-hint" id="domTransportSearchHint" hidden></p>
+
+        <!-- 공통 스크린샷 AI 비교 (기차·버스·국내선 시간표) -->
+        <div class="screenshot-panel" id="domScreenshotPanel">
+          <div class="screenshot-panel-header">
+            <div class="screenshot-panel-title-wrap">
+              <span aria-hidden="true">📸</span>
+              <strong class="screenshot-panel-title">기차·버스·국내선 시간표 스크린샷 AI 비교하기</strong>
+            </div>
+            <div class="screenshot-panel-meta">
+              <span class="screenshot-count" id="domScreenshotCountText">0 / 6장</span>
+              <button type="button" class="btn-ghost btn-xs" id="clearDomScreenshotsBtn" hidden>전체 삭제</button>
+            </div>
+          </div>
+          <div class="screenshot-dropzone" id="domScreenshotDropzone" tabindex="0" role="region" aria-label="국내 이동수단 시간표 스크린샷 첨부 영역">
+            <input type="file" id="domScreenshotFileInput" accept="image/*" multiple hidden>
+            <p class="dropzone-main-text">
+              코레일·SRT·티머니GO·항공편 시간표 캡처를 끌어다 놓거나 <kbd>Ctrl + V</kbd>로 붙여넣으세요
+            </p>
+            <div class="dropzone-actions">
+              <button type="button" class="btn-ghost btn-sm" id="selectDomScreenshotBtn">파일 선택 (최대 6장)</button>
+              <span class="dropzone-sub-text">다음 날 출근 여부·인원 수 자동 반영</span>
+            </div>
+          </div>
+          <ul class="screenshot-thumb-grid" id="domScreenshotThumbGrid" aria-label="첨부된 시간표 스크린샷 목록" hidden></ul>
+          <button type="button" class="btn-ai-screenshot" id="analyzeDomScreenshotsBtn" disabled>
+            <span aria-hidden="true">✨</span>
+            <span id="analyzeDomScreenshotsBtnText">올린 시간표 스크린샷으로 AI 가성비 분석하기</span>
+          </button>
+        </div>
+
+        <div class="ai-loading-box" id="domAiLoadingBox" hidden role="status" aria-live="polite">
+          <span class="ai-spinner" aria-hidden="true"></span>
+          <div class="ai-loading-copy">
+            <strong>시간표 스크린샷 AI 멀티모달 분석 중...</strong>
+            <span>출도착 시간·소요 시간·가격·다음 날 출근 여부를 종합해 TOP 5를 선정하고 있습니다.</span>
+          </div>
+        </div>
+        <p class="field-hint error-hint" id="domAiErrorHint" hidden></p>
+
+        <div class="ai-results-wrap" id="domAiResultsWrap" hidden>
+          <div class="ai-results-header">
+            <div class="ai-results-heading">
+              <h3 class="ai-results-title">국내 이동수단 AI 가성비 추천 TOP 5</h3>
+              <p class="ai-results-summary" id="domAiResultsSummary"></p>
+            </div>
+            <div class="ai-results-controls">
+              <span class="count-pill" id="domAiResultsMeta"></span>
+              <button type="button" class="btn-ai-toggle" id="domAiResultsToggleBtn" aria-expanded="true" aria-controls="domAiRecommendList">
+                목록 접기 ▴
+              </button>
+            </div>
+          </div>
+          <ul class="ai-recommend-list" id="domAiRecommendList" aria-label="국내 이동수단 AI 추천 목록"></ul>
+        </div>
+      </div>
+
+      <hr class="section-divider">
+
+      <!-- 국내 확정 이동수단 메모 -->
+      <div class="flight-confirm-block">
+        <div class="sub-block-header">
+          <h3 class="sub-block-title">확정 이동수단 메모</h3>
+          <span class="sub-block-caption">총액을 입력해 확정하면 경비 기록장에 자동 반영됩니다.</span>
+        </div>
+
+        <div class="confirmed-flight-box" id="confirmedDomTransportBox" hidden>
+          <div class="confirmed-flight-main">
+            <div class="confirmed-flight-top">
+              <span class="confirmed-route-badge" id="confirmedDomTypeBadge">자차 / 렌터카</span>
+              <strong class="confirmed-airline" id="confirmedDomTitleText">이동수단</strong>
+            </div>
+            <div class="confirmed-flight-meta">
+              <span class="confirmed-meta-item" id="confirmedDomDetail1"></span>
+              <span class="confirmed-meta-item" id="confirmedDomDetail2"></span>
+            </div>
+          </div>
+          <div class="confirmed-flight-side">
+            <div class="confirmed-price-wrap">
+              <strong class="confirmed-price" id="confirmedDomPriceText"></strong>
+              <span class="confirmed-price-sub" id="confirmedDomPricePerPerson" hidden></span>
+            </div>
+            <div class="confirmed-flight-actions">
+              <button type="button" class="action-chip" id="editConfirmedDomBtn">수정</button>
+              <button type="button" class="action-chip is-danger" id="clearConfirmedDomBtn">확정 해제</button>
+            </div>
+          </div>
+        </div>
+
+        <form class="flight-confirm-form" id="domTransportConfirmForm" novalidate>
+          <div class="flight-confirm-grid" id="domConfirmFieldsGrid">
+            <div class="field-group">
+              <label for="domConfirmTitle" class="field-label" id="domConfirmTitleLabel">이동 수단 / 차종</label>
+              <input type="text" id="domConfirmTitle" class="input-base" placeholder="예: 자차, 렌터카(쏘카)" autocomplete="off">
+            </div>
+            <div class="field-group">
+              <label for="domConfirmOutbound" class="field-label" id="domConfirmOutboundLabel">예상 소요시간</label>
+              <input type="text" id="domConfirmOutbound" class="input-base" placeholder="예: 약 2시간 30분" autocomplete="off">
+            </div>
+            <div class="field-group" id="domConfirmInboundGroup">
+              <label for="domConfirmInbound" class="field-label" id="domConfirmInboundLabel">오는 편 시간 / 메모</label>
+              <input type="text" id="domConfirmInbound" class="input-base" placeholder="예: 18:10 → 20:40 (선택)" autocomplete="off">
+            </div>
+            <div class="field-group">
+              <label for="domConfirmPrice" class="field-label" id="domConfirmPriceLabel">주유·통행료/렌트 총액 (원)</label>
+              <input type="number" id="domConfirmPrice" class="input-base input-amount" placeholder="예: 85000" min="0" step="1000" inputmode="numeric">
+            </div>
+          </div>
+          <div class="flight-confirm-footer">
+            <p class="field-hint error-hint" id="domConfirmHint" hidden></p>
+            <div class="flight-confirm-buttons">
+              <button type="button" class="btn-ghost" id="cancelDomEditBtn" hidden>취소</button>
+              <button type="submit" class="btn-primary">이동수단 확정 및 경비 반영</button>
+            </div>
+          </div>
+        </form>
+      </div>
+      </div>
+    </section>
+
+    <!-- AI 맞춤 렌트카 추천 & 비용 계산 (해외 접기/펼치기 + 국내 렌트카 모드 공용) -->
+    <section class="card rental-car-card" id="rentalCarCard" aria-labelledby="rentalCarHeading">
+      <div class="card-header rental-car-header">
+        <button
+          type="button"
+          class="rental-collapse-btn"
+          id="rentalCarToggleBtn"
+          aria-expanded="false"
+          aria-controls="rentalCarBody"
+        >
+          <div class="rental-collapse-left">
+            <h2 id="rentalCarHeading" class="card-title">🚗 현지 렌트카 추천 &amp; 비용 계산 (선택)</h2>
+            <span class="count-pill flight-status-pill" id="rentalCarStatusPill">미선택</span>
+          </div>
+          <span class="ai-itinerary-chevron" id="rentalCarChevron">펼치기 ▾</span>
+        </button>
+      </div>
+
+      <div class="rental-car-body" id="rentalCarBody" hidden>
+        <div class="rental-form-grid">
+          <div class="field-group">
+            <label for="rentalPickupInput" class="field-label">픽업 / 반납 지점</label>
+            <input
+              type="text"
+              id="rentalPickupInput"
+              class="input-base"
+              placeholder="예: 신치토세 공항, 강릉역"
+              autocomplete="off"
+            >
+          </div>
+          <div class="field-group">
+            <label for="rentalCarClassSelect" class="field-label">희망 차급</label>
+            <select id="rentalCarClassSelect" class="input-base">
+              <option value="전체 추천">전체 추천 (AI 맞춤 비교)</option>
+              <option value="경차·소형">경차 · 소형</option>
+              <option value="준중형·중형 세단">준중형 · 중형 세단</option>
+              <option value="SUV·크로스오버">SUV · 크로스오버</option>
+              <option value="승합·패밀리 밴">승합 · 패밀리 밴</option>
+            </select>
+          </div>
+          <div class="field-group rental-winter-group">
+            <label class="workday-toggle-label rental-winter-label" for="rentalWinterGearToggle">
+              <input type="checkbox" id="rentalWinterGearToggle" class="workday-checkbox">
+              <span class="workday-switch" aria-hidden="true"></span>
+              <span>❄️ 스노우타이어·4WD 필수</span>
+            </label>
+            <span class="rental-winter-hint" id="rentalWinterSuggestBadge" hidden>겨울/눈 예보 감지 · 권장</span>
+          </div>
+        </div>
+
+        <div class="rental-action-row">
+          <button type="button" class="btn-ai-recommend" id="recommendRentalBtn">
+            <span aria-hidden="true">✨</span>
+            <span id="recommendRentalBtnText">AI 맞춤 렌트카 추천받기 (완전자차 포함)</span>
+          </button>
+          <div class="rental-external-links" id="rentalExternalLinks"></div>
+        </div>
+
+        <div class="ai-loading-box" id="recommendRentalLoading" hidden role="status" aria-live="polite">
+          <span class="ai-spinner" aria-hidden="true"></span>
+          <div class="ai-loading-copy">
+            <strong>차량 등급별 렌트카 시세 및 도로 환경을 분석 중입니다...</strong>
+            <span>대여 일수·탑승 인원·완전자차 보험을 기준으로 3가지 맞춤 옵션을 준비하고 있습니다.</span>
+          </div>
+        </div>
+
+        <p class="field-hint error-hint" id="rentalErrorHint" hidden></p>
+
+        <div class="rental-results-wrap" id="rentalResultsWrap" hidden>
+          <p class="ai-results-summary" id="rentalSummaryText"></p>
+          <ul class="rental-recommend-list" id="rentalRecommendList" aria-label="AI 추천 렌트카 목록"></ul>
+        </div>
+
+        <!-- 확정 렌트카 고정 카드 -->
+        <div class="confirmed-flight-box confirmed-rental-box" id="confirmedRentalBox" hidden>
+          <div class="confirmed-flight-main">
+            <div class="confirmed-flight-top">
+              <span class="confirmed-route-badge" id="confirmedRentalTierBadge">밸런스 추천</span>
+              <strong class="confirmed-airline" id="confirmedRentalModelText">차종명</strong>
+            </div>
+            <div class="confirmed-flight-meta">
+              <span class="confirmed-meta-item" id="confirmedRentalDaysText"></span>
+              <span class="confirmed-meta-item" id="confirmedRentalTipsText"></span>
+            </div>
+            <div class="confirmed-rental-fuel-row" id="confirmedRentalFuelRow" hidden>
+              <div class="confirmed-fuel-top">
+                <span class="confirmed-fuel-badge" id="confirmedRentalFuelText">⛽ 예상 기름값 약 0원</span>
+                <span class="confirmed-fuel-type" id="confirmedRentalFuelType" hidden></span>
+                <button type="button" class="btn-inline-tiny" id="toggleEditRentalFuelBtn">유류비 수정</button>
+              </div>
+              <p class="confirmed-fuel-note" id="confirmedRentalFuelNote" hidden></p>
+              <div class="confirmed-fuel-edit-wrap" id="confirmedRentalFuelEditWrap" hidden>
+                <input
+                  type="number"
+                  id="confirmedRentalFuelInput"
+                  class="confirmed-fuel-input"
+                  min="0"
+                  step="1000"
+                  placeholder="예상 기름값(원)"
+                  aria-label="예상 기름값 금액(원)"
+                >
+                <button type="button" class="btn-inline-tiny is-primary" id="saveRentalFuelBtn">적용</button>
+                <button type="button" class="btn-inline-tiny" id="cancelRentalFuelBtn">취소</button>
+              </div>
+              <label class="checkbox-inline confirmed-fuel-include-label">
+                <input type="checkbox" id="confirmedRentalFuelIncludeToggle" checked>
+                <span>경비에 유류비 포함</span>
+              </label>
+            </div>
+          </div>
+          <div class="confirmed-flight-side">
+            <div class="confirmed-price-wrap">
+              <strong class="confirmed-price" id="confirmedRentalPriceText"></strong>
+              <span class="confirmed-price-sub" id="confirmedRentalPricePerPerson" hidden></span>
+            </div>
+            <div class="confirmed-flight-actions">
+              <a
+                href="#"
+                class="action-chip action-chip-link"
+                id="confirmedRentalLink"
+                target="_blank"
+                rel="noopener noreferrer"
+                hidden
+              >예약 링크 열기 ↗</a>
+              <button type="button" class="action-chip is-danger" id="clearConfirmedRentalBtn">확정 해제</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 숙소 조회 및 확정 -->
+    <section class="card hotel-card" id="hotelCard" aria-labelledby="hotelHeading">
+      <div class="card-header">
+        <div class="card-header-main-col">
+          <div class="card-title-status-row">
+            <h2 id="hotelHeading" class="card-title">숙소 조회 및 확정</h2>
+            <span class="count-pill flight-status-pill" id="hotelStatusBadge">미확정</span>
+          </div>
+          <p class="card-subtitle" id="hotelDateSummary">상단에서 출발일과 도착일을 선택하면 박수별 숙소 탭이 자동 생성됩니다.</p>
+          <p class="collapsed-summary-line" id="hotelCollapsedSummary" hidden></p>
+        </div>
+        <div class="hotel-header-right">
+          <span class="count-pill" id="hotelAdultsBadge">성인 1명 기준</span>
+          <label class="workday-toggle-label hotel-merge-toggle" for="hotelWholeStayToggle">
+            <input type="checkbox" id="hotelWholeStayToggle" class="workday-checkbox">
+            <span class="workday-switch" aria-hidden="true"></span>
+            <span class="hotel-merge-text">전체 기간 통합 조회</span>
+          </label>
+          <button
+            type="button"
+            class="btn-section-collapse"
+            id="hotelCollapseBtn"
+            aria-expanded="true"
+            aria-controls="hotelCardBody"
+          >
+            접기 ▲
+          </button>
+        </div>
+      </div>
+
+      <div class="card-collapse-body" id="hotelCardBody">
+      <!-- 공통 숙소 조건 (주차) -->
+      <div class="hotel-common-grid hotel-common-single">
+        <div class="field-group">
+          <label for="hotelParkingPref" class="field-label">공통 주차 조건</label>
+          <select id="hotelParkingPref" class="input-base">
+            <option value="any">주차 상관없음</option>
+            <option value="required">주차 가능 필수 (유료 포함)</option>
+            <option value="free_first">무료 주차 우선</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 날짜 미선택 또는 당일치기 안내 -->
+      <div class="empty-state hotel-empty-notice" id="hotelEmptyNotice">
+        상단에서 1박 이상의 출발일과 도착일을 선택하면 박수별 숙소 조회 및 확정이 활성화됩니다.
+      </div>
+
+      <!-- 박수별 탭 및 조회/확정 본문 -->
+      <div class="hotel-workspace" id="hotelWorkspace" hidden>
+        <div class="day-tabs hotel-night-tabs" id="hotelNightTabs" role="tablist" aria-label="숙박 일차 선택"></div>
+
+        <!-- 현재 선택된 박(또는 전체 통합) 지역·컨셉 및 조회 영역 -->
+        <div class="hotel-night-panel">
+          <div class="hotel-night-banner">
+            <strong id="activeNightTitle">1박 차</strong>
+            <span id="activeNightDates"></span>
+          </div>
+
+          <div class="ai-night-area-reason" id="aiNightAreaReason" hidden></div>
+
+          <div class="field-group">
+            <label for="hotelCity" class="field-label" id="hotelCityLabel">1박 차 숙박 도시 / 지역</label>
+            <div class="hotel-location-row">
+              <input
+                type="text"
+                id="hotelCity"
+                class="input-base"
+                placeholder="예: 삿포로역·스스키노, 조잔케이 온천, 오타루"
+                autocomplete="off"
+              >
+              <button type="button" class="btn-ghost btn-sm hotel-apply-all-btn" id="applyHotelLocationAllBtn">
+                모든 박에 현재 지역 일괄 적용
+              </button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="hotelConceptInput" class="field-label">원하는 숙소 컨셉 (자유 입력 또는 빠른 선택)</label>
+            <input
+              type="text"
+              id="hotelConceptInput"
+              class="input-base"
+              placeholder="예: 역 근처 조용한 비즈니스 호텔, 가이세키 나오는 노천탕 료칸"
+              autocomplete="off"
+            >
+            <div class="chip-tag-group" id="hotelConceptTags" role="group" aria-label="숙소 컨셉 빠른 선택">
+              <button type="button" class="concept-tag" data-hotel-concept="가성비 비즈니스 호텔">가성비 비즈니스 호텔</button>
+              <button type="button" class="concept-tag" data-hotel-concept="온천 료칸">온천 료칸</button>
+              <button type="button" class="concept-tag" data-hotel-concept="감성 부티크 호텔">감성 부티크</button>
+              <button type="button" class="concept-tag" data-hotel-concept="가족 리조트">가족 리조트</button>
+              <button type="button" class="concept-tag" data-hotel-concept="역 근처 깔끔한 시티 호텔">역 근처 호텔</button>
+            </div>
+          </div>
+
+          <!-- 외부 숙소 조회 버튼 3종 (해외 / 국내 모드 자동 전환) -->
+          <div class="flight-search-actions" id="overseasHotelSearchBtns" role="group" aria-label="해외 숙소 사이트 조회">
+            <button type="button" class="btn-outline-flight" data-hotel-provider="google">
+              <span>구글 호텔 조회</span>
+              <span class="external-icon" aria-hidden="true">↗</span>
+            </button>
+            <button type="button" class="btn-outline-flight" data-hotel-provider="agoda">
+              <span>아고다 조회</span>
+              <span class="external-icon" aria-hidden="true">↗</span>
+            </button>
+            <button type="button" class="btn-outline-flight" data-hotel-provider="booking">
+              <span>부킹닷컴 조회</span>
+              <span class="external-icon" aria-hidden="true">↗</span>
+            </button>
+          </div>
+          <div class="flight-search-actions" id="domesticHotelSearchBtns" role="group" aria-label="국내 숙소 사이트 조회" hidden>
+            <button type="button" class="btn-outline-flight" data-hotel-provider="naver_hotel">
+              <span>네이버 호텔</span>
+              <span class="external-icon" aria-hidden="true">↗</span>
+            </button>
+            <button type="button" class="btn-outline-flight" data-hotel-provider="yeogi">
+              <span>여기어때</span>
+              <span class="external-icon" aria-hidden="true">↗</span>
+            </button>
+            <button type="button" class="btn-outline-flight" data-hotel-provider="yanolja">
+              <span>야놀자</span>
+              <span class="external-icon" aria-hidden="true">↗</span>
+            </button>
+          </div>
+
+          <!-- AI 맞춤 숙소 추천 버튼 -->
+          <button type="button" class="btn-ai-recommend" id="aiRecommendHotelsBtn">
+            <span aria-hidden="true">✨</span>
+            <span id="aiRecommendHotelsBtnText">AI 맞춤 숙소 추천받기</span>
+          </button>
+
+          <!-- 숙소 스크린샷 AI 비교 패널 (여기어때·야놀자·네이버 호텔 등) -->
+          <div class="screenshot-panel" id="hotelScreenshotPanel">
+            <div class="screenshot-panel-header">
+              <div class="screenshot-panel-title-wrap">
+                <span aria-hidden="true">📸</span>
+                <strong class="screenshot-panel-title" id="hotelScreenshotPanelTitle">여기어때·야놀자·네이버 호텔 스크린샷으로 AI 비교하기</strong>
+              </div>
+              <div class="screenshot-panel-meta">
+                <span class="screenshot-count" id="hotelScreenshotCountText">0 / 6장</span>
+                <button type="button" class="btn-ghost btn-xs" id="clearHotelScreenshotsBtn" hidden>전체 삭제</button>
+              </div>
+            </div>
+            <div class="screenshot-dropzone" id="hotelScreenshotDropzone" tabindex="0" role="region" aria-label="숙소 스크린샷 첨부 영역">
+              <input type="file" id="hotelScreenshotFileInput" accept="image/*" multiple hidden>
+              <p class="dropzone-main-text">
+                숙소 검색 화면 캡처를 끌어다 놓거나 이 영역 클릭 후 <kbd>Ctrl + V</kbd>로 붙여넣으세요
+              </p>
+              <div class="dropzone-actions">
+                <button type="button" class="btn-ghost btn-sm" id="selectHotelScreenshotBtn">파일 선택 (최대 6장)</button>
+                <span class="dropzone-sub-text">컨셉·주차·앞뒤 일정 동선 기반 체급별 TOP 5 분석</span>
+              </div>
+            </div>
+            <ul class="screenshot-thumb-grid" id="hotelScreenshotThumbGrid" aria-label="첨부된 숙소 스크린샷 목록" hidden></ul>
+            <button type="button" class="btn-ai-screenshot" id="analyzeHotelScreenshotsBtn" disabled>
+              <span aria-hidden="true">✨</span>
+              <span id="analyzeHotelScreenshotsBtnText">올린 숙소 스크린샷으로 AI 가성비 분석하기</span>
+            </button>
+          </div>
+
+          <div class="ai-loading-box" id="hotelRecommendLoading" hidden role="status" aria-live="polite">
+            <span class="ai-spinner" aria-hidden="true"></span>
+            <div class="ai-loading-copy">
+              <strong>실시간 숙소 조회 및 AI 체급별 가성비 분석 중...</strong>
+              <span>요청 컨셉·주차 조건·앞뒤 일정 동선을 종합해 최적의 1~5위 숙소를 찾고 있습니다.</span>
+            </div>
+          </div>
+
+          <p class="field-hint error-hint" id="hotelErrorHint" hidden></p>
+
+          <!-- AI 추천 숙소 TOP 5 아코디언 -->
+          <div class="ai-results-wrap" id="hotelResultsWrap" hidden>
+            <div class="ai-results-header">
+              <div class="ai-results-heading">
+                <h3 class="ai-results-title" id="hotelResultsTitle">AI 체급별 가성비 숙소 추천 TOP 5</h3>
+                <p class="ai-results-summary" id="hotelResultsSummary"></p>
+              </div>
+              <div class="ai-results-controls">
+                <span class="count-pill" id="hotelResultsMeta"></span>
+                <button
+                  type="button"
+                  class="btn-ai-toggle"
+                  id="hotelResultsToggleBtn"
+                  aria-expanded="true"
+                  aria-controls="hotelRecommendList"
+                >
+                  목록 접기 ▴
+                </button>
+              </div>
+            </div>
+            <ul class="ai-recommend-list" id="hotelRecommendList" aria-label="AI 추천 숙소 목록"></ul>
+          </div>
+
+          <hr class="section-divider hotel-inner-divider">
+
+          <!-- 현재 박 확정 숙소 표시 / 직접 입력 폼 -->
+          <div class="hotel-confirm-block">
+            <div class="sub-block-header">
+              <h3 class="sub-block-title" id="hotelConfirmSubTitle">1박 차 확정 숙소</h3>
+              <span class="sub-block-caption">숙소를 선택하거나 직접 입력하면 경비 기록장에 자동 반영됩니다.</span>
+            </div>
+
+            <div class="confirmed-flight-box" id="confirmedHotelBox" hidden>
+              <div class="confirmed-flight-main">
+                <div class="confirmed-flight-top">
+                  <span class="confirmed-route-badge" id="confirmedHotelNightBadge">1박 차</span>
+                  <strong class="confirmed-airline" id="confirmedHotelNameText">숙소명</strong>
+                  <span class="parking-badge" id="confirmedHotelParkingBadge">주차 확인 필요</span>
+                </div>
+                <div class="confirmed-flight-meta">
+                  <span class="confirmed-meta-item" id="confirmedHotelDatesText"></span>
+                  <span class="confirmed-meta-item" id="confirmedHotelRatingText"></span>
+                </div>
+              </div>
+              <div class="confirmed-flight-side">
+                <div class="confirmed-price-wrap">
+                  <strong class="confirmed-price" id="confirmedHotelPriceText"></strong>
+                  <span class="confirmed-price-sub" id="confirmedHotelPricePerPerson" hidden></span>
+                </div>
+                <div class="confirmed-flight-actions">
+                  <a
+                    href="#"
+                    class="action-chip action-chip-link"
+                    id="confirmedHotelLink"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    hidden
+                  >숙소 확인 ↗</a>
+                  <button type="button" class="action-chip" id="editConfirmedHotelBtn">수정</button>
+                  <button type="button" class="action-chip is-danger" id="clearConfirmedHotelBtn">확정 해제</button>
+                </div>
+              </div>
+            </div>
+
+            <form class="hotel-confirm-form" id="hotelConfirmForm" novalidate>
+              <div class="hotel-confirm-grid">
+                <div class="field-group">
+                  <label for="hotelManualName" class="field-label">숙소명</label>
+                  <input
+                    type="text"
+                    id="hotelManualName"
+                    class="input-base"
+                    placeholder="예: 크로스 호텔 오사카"
+                    autocomplete="off"
+                  >
+                </div>
+                <div class="field-group">
+                  <label for="hotelManualPrice" class="field-label">총 숙박비 (원)</label>
+                  <input
+                    type="number"
+                    id="hotelManualPrice"
+                    class="input-base input-amount"
+                    placeholder="예: 185000"
+                    min="0"
+                    step="1000"
+                    inputmode="numeric"
+                  >
+                </div>
+                <div class="field-group">
+                  <label for="hotelManualParking" class="field-label">주차 여부</label>
+                  <select id="hotelManualParking" class="input-base">
+                    <option value="주차 확인 필요">주차 확인 필요</option>
+                    <option value="무료 주차">무료 주차</option>
+                    <option value="주차 가능">주차 가능</option>
+                  </select>
+                </div>
+              </div>
+              <div class="flight-confirm-footer">
+                <p class="field-hint error-hint" id="hotelConfirmHint" hidden></p>
+                <div class="flight-confirm-buttons">
+                  <button type="button" class="btn-ghost" id="cancelHotelEditBtn" hidden>취소</button>
+                  <button type="submit" class="btn-primary">숙소 확정 및 경비 반영</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+      </div>
+    </section>
+
+    <!-- 메인 콘텐츠 2컬럼 그리드 -->
+    <main class="main-grid">
+      <!-- 왼쪽: 일차별 일정 -->
+      <section class="card itinerary-card" aria-labelledby="itineraryHeading">
+        <div class="card-header">
+          <div>
+            <h2 id="itineraryHeading" class="card-title">일차별 일정</h2>
+            <div class="itinerary-subtitle-row">
+              <p class="card-subtitle" id="activeDaySubtitle">출발일과 도착일을 선택해 주세요</p>
+              <span class="day-weather-pill" id="activeDayWeatherBadge" hidden></span>
+            </div>
+          </div>
+          <div class="itinerary-header-actions">
+            <button type="button" class="btn-ghost btn-sm" id="openRainyPlanBBtn" hidden>
+              ☔ 우천 플랜 B 제안
+            </button>
+            <button type="button" class="btn-ghost btn-sm" id="openCourseMapBtn">
+              🗺️ 코스 지도 &amp; 구글지도 링크
+            </button>
+            <span class="count-pill" id="dayScheduleCount">0개 일정</span>
+          </div>
+        </div>
+
+        <!-- 여행지 예상 날씨 & 옷차림 브리핑 카드 -->
+        <div class="weather-briefing-card" id="weatherBriefingCard">
+          <div class="weather-briefing-header">
+            <div class="weather-briefing-title-wrap">
+              <strong class="weather-briefing-title">🌤️ 여행지 예상 날씨 &amp; 옷차림 브리핑</strong>
+              <span class="weather-source-badge" id="weatherSourceBadge" hidden></span>
+              <span class="weather-temp-pill" id="weatherTempSummary" hidden></span>
+            </div>
+            <button type="button" class="btn-ghost btn-xs" id="refreshWeatherBtn">🔄 날씨 조회</button>
+          </div>
+
+          <p class="weather-empty-hint" id="weatherBriefingEmpty">
+            상단 날짜와 여행지(도착 공항/도시)가 입력되면 실시간 예보 또는 전년도 동기간 기상 기반 옷차림을 안내합니다.
+          </p>
+
+          <div class="ai-loading-box" id="weatherLoadingBox" hidden role="status" aria-live="polite">
+            <span class="ai-spinner" aria-hidden="true"></span>
+            <div class="ai-loading-copy">
+              <strong>여행 기간 예상 날씨와 추천 옷차림을 조회 중입니다...</strong>
+              <span>Open-Meteo 기상 데이터와 AI 옷차림 가이드를 불러오고 있습니다.</span>
+            </div>
+          </div>
+
+          <p class="field-hint error-hint" id="weatherErrorHint" hidden></p>
+
+          <div class="weather-briefing-content" id="weatherBriefingContent" hidden>
+            <div class="weather-summary-texts">
+              <p class="weather-overall-text" id="weatherOverallText"></p>
+              <p class="weather-outfit-text" id="weatherOutfitText"></p>
+            </div>
+            <div class="weather-daily-strip" id="weatherDailyStrip"></div>
+            <div class="weather-briefing-footer">
+              <button type="button" class="btn-ghost btn-xs" id="addWeatherPackingBtn">
+                🎒 날씨 맞춤 준비물 체크리스트에 추가
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- AI 맞춤 여행 일정 자동 생성 패널 (접기/펼치기) -->
+        <div class="ai-itinerary-panel" id="aiItineraryPanel">
+          <button
+            type="button"
+            class="ai-itinerary-header-btn"
+            id="aiItineraryToggleBtn"
+            aria-expanded="false"
+            aria-controls="aiItineraryBody"
+          >
+            <span class="ai-itinerary-header-left">
+              <span aria-hidden="true">✨</span>
+              <strong>AI 맞춤 여행 일정 자동 생성</strong>
+              <span class="ai-itinerary-subtag">실시간 영업 검증</span>
+            </span>
+            <span class="ai-itinerary-chevron" id="aiItineraryChevron">펼치기 ▾</span>
+          </button>
+
+          <div class="ai-itinerary-body" id="aiItineraryBody" hidden>
+            <div class="ai-itinerary-grid ai-itinerary-grid-4">
+              <div class="field-group">
+                <label for="aiItineraryCity" class="field-label">여행지 도시명</label>
+                <input
+                  type="text"
+                  id="aiItineraryCity"
+                  class="input-base"
+                  placeholder="예: 삿포로, 오사카, 파리"
+                  autocomplete="off"
+                >
+              </div>
+              <div class="field-group">
+                <label for="aiCompanionSelect" class="field-label">동행 성격</label>
+                <select id="aiCompanionSelect" class="input-base">
+                  <option value="혼자 여행">혼자 여행</option>
+                  <option value="커플">커플</option>
+                  <option value="친구">친구</option>
+                  <option value="가족">가족</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="aiTransportSelect" class="field-label">이동수단</label>
+                <select id="aiTransportSelect" class="input-base">
+                  <option value="대중교통·도보">대중교통·도보</option>
+                  <option value="렌터카">렌터카</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="aiLodgingMoveSelect" class="field-label">숙소 이동 방식</label>
+                <select id="aiLodgingMoveSelect" class="input-base">
+                  <option value="auto">AI 최적 판단 (권역 이동 포함)</option>
+                  <option value="single_base">한 숙소 연박 위주</option>
+                  <option value="move_by_zone">권역별 숙소 이동 선호</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="ai-lodging-sync-badge" id="aiLodgingSyncStatus" aria-live="polite">
+              미확정 박은 AI가 권역 동선에 맞춰 최적 숙박 지역을 자동 배정합니다.
+            </div>
+
+            <div class="field-group">
+              <span class="field-label">여행 스타일 (다중 선택)</span>
+              <div class="style-tag-group" id="aiStyleTags" role="group" aria-label="여행 스타일 선택">
+                <button type="button" class="style-tag is-selected" data-style="맛집·카페">맛집·카페</button>
+                <button type="button" class="style-tag" data-style="풍경·감성 산책">풍경·감성 산책</button>
+                <button type="button" class="style-tag is-selected" data-style="핵심 관광지">핵심 관광지</button>
+                <button type="button" class="style-tag" data-style="여유로운 힐링">여유로운 힐링</button>
+                <button type="button" class="style-tag" data-style="쇼핑·소품샵">쇼핑·소품샵</button>
+                <button type="button" class="style-tag" data-style="야경 명소">야경 명소</button>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label for="aiExtraRequest" class="field-label">추가 요청사항</label>
+              <input
+                type="text"
+                id="aiExtraRequest"
+                class="input-base"
+                placeholder="예: 첫날은 숙소 근처 위주로 가볍게, 로컬 맛집 위주로 짜줘"
+                autocomplete="off"
+              >
+            </div>
+
+            <label class="ai-packing-option" for="aiIncludePackingCheckbox">
+              <input type="checkbox" id="aiIncludePackingCheckbox" class="checklist-checkbox" checked>
+              <span>여행지 맞춤 준비물도 함께 생성해 체크리스트에 추가</span>
+            </label>
+
+            <button type="button" class="btn-ai-recommend" id="generateItineraryBtn">
+              <span aria-hidden="true">✨</span>
+              <span id="generateItineraryBtnText">AI 여행 플랜 생성하기</span>
+            </button>
+
+            <div class="ai-loading-box" id="itineraryLoadingBox" hidden role="status" aria-live="polite">
+              <span class="ai-spinner" aria-hidden="true"></span>
+              <div class="ai-loading-copy">
+                <strong>실시간 영업·휴무 검증 및 AI 일정 구성 중...</strong>
+                <span>각 날짜의 요일·영업시간·항공편 시간에 맞춰 최적의 동선을 만들고 있습니다.</span>
+              </div>
+            </div>
+            <p class="field-hint error-hint" id="aiItineraryError" hidden></p>
+          </div>
+        </div>
+
+        <!-- 나노바나나(Nano Banana) 일정 시각화 패널 -->
+        <div class="ai-visual-panel" id="aiVisualPanel">
+          <button
+            type="button"
+            class="ai-itinerary-header-btn"
+            id="visualPanelToggleBtn"
+            aria-expanded="false"
+            aria-controls="visualPanelBody"
+          >
+            <span class="ai-itinerary-header-left">
+              <span aria-hidden="true">🎨</span>
+              <strong>나노바나나 일정 시각화</strong>
+              <span class="ai-itinerary-subtag">Nano Banana</span>
+            </span>
+            <span class="ai-itinerary-chevron" id="visualPanelChevron">펼치기 ▾</span>
+          </button>
+
+          <div class="ai-itinerary-body" id="visualPanelBody" hidden>
+            <div class="field-group visual-style-group-wrap">
+              <span class="field-label">시각화 스타일</span>
+              <div class="visual-style-grid" id="visualStyleOptions" role="radiogroup" aria-label="시각화 스타일 선택">
+                <button type="button" class="visual-option-card is-selected" data-visual-style="map" role="radio" aria-checked="true">
+                  <strong>🗺️ 감성 일러스트 여행 지도 (추천 · 2K 고화질)</strong>
+                  <span>좌측 타임라인·우측 실제 지형 지도·폴라로이드·여행 TIP을 한 장에 담은 에디토리얼 맵</span>
+                </button>
+                <button type="button" class="visual-option-card" data-visual-style="infographic" role="radio" aria-checked="false">
+                  <strong>📋 여행 인포그래픽 타임라인 카드</strong>
+                  <span>Day별 핵심 코스와 시간대를 정리한 요약 포스터</span>
+                </button>
+                <button type="button" class="visual-option-card" data-visual-style="poster" role="radio" aria-checked="false">
+                  <strong>📸 트래블 매거진 포스터</strong>
+                  <span>여행지 대표 풍경과 핵심 스팟 뱃지 엽서·포스터</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <span class="field-label">이미지 비율</span>
+              <div class="visual-ratio-group" id="visualRatioOptions" role="radiogroup" aria-label="이미지 비율 선택">
+                <button type="button" class="style-tag is-selected" data-visual-ratio="3:4" role="radio" aria-checked="true">
+                  세로형 (3:4 · 일정 지도 최적)
+                </button>
+                <button type="button" class="style-tag" data-visual-ratio="16:9" role="radio" aria-checked="false">
+                  가로형 (16:9 · PC·한눈에 보기용)
+                </button>
+              </div>
+            </div>
+
+            <button type="button" class="btn-ai-recommend" id="generateVisualBtn">
+              <span aria-hidden="true">✨</span>
+              <span id="generateVisualBtnText">일정 이미지 생성하기</span>
+            </button>
+
+            <div class="ai-loading-box" id="visualLoadingBox" hidden role="status" aria-live="polite">
+              <span class="ai-spinner" aria-hidden="true"></span>
+              <div class="ai-loading-copy">
+                <strong>아트 디렉터 AI가 코스를 정리하고 나노바나나가 고화질 여행 지도를 그리고 있습니다... (약 15~25초 소요)</strong>
+                <span>작성된 일정과 동선을 한글 가독성 중심으로 정제한 뒤 2K 고해상도 인포그래픽을 생성 중입니다.</span>
+              </div>
+            </div>
+
+            <p class="field-hint error-hint" id="visualErrorHint" hidden></p>
+
+            <!-- 생성된 시각화 미리보기 -->
+            <div class="visual-preview-box" id="visualPreviewBox" hidden>
+              <div class="visual-preview-frame">
+                <img id="visualPreviewImg" class="visual-preview-img" alt="생성된 여행 일정 시각화 이미지">
+              </div>
+              <div class="visual-preview-actions">
+                <button type="button" class="btn-ghost btn-sm" id="visualZoomBtn">🔍 크게 보기</button>
+                <a href="#" download="travel-itinerary.png" class="btn-ghost btn-sm action-chip-link" id="visualDownloadLink">⬇️ PNG 다운로드</a>
+                <button type="button" class="btn-primary btn-sm" id="visualRegenerateBtn">🔄 다시 그리기</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 일차 탭 + 수동 일정 추가 토글 -->
+        <div class="day-tabs-bar">
+          <div class="day-tabs" id="dayTabs" role="tablist" aria-label="여행 일차 선택"></div>
+          <button
+            type="button"
+            class="btn-ghost btn-sm schedule-add-toggle-btn"
+            id="toggleScheduleFormBtn"
+            aria-expanded="false"
+            aria-controls="scheduleForm"
+            hidden
+          >
+            + 수동 일정 직접 추가
+          </button>
+        </div>
+
+        <!-- 일정 추가 폼 (기본 접힘) -->
+        <form class="schedule-form" id="scheduleForm" hidden novalidate>
+          <div class="schedule-form-row">
+            <div class="field-group field-time">
+              <label for="scheduleTime" class="field-label">시간</label>
+              <input type="time" id="scheduleTime" class="input-base">
+            </div>
+            <div class="field-group field-place">
+              <label for="schedulePlace" class="field-label">장소명 <span class="required">*</span></label>
+              <input
+                type="text"
+                id="schedulePlace"
+                class="input-base"
+                placeholder="예: 성산일출봉"
+                required
+                autocomplete="off"
+              >
+            </div>
+          </div>
+          <div class="schedule-form-row schedule-form-meta-row">
+            <div class="field-group field-payment-type">
+              <label for="schedulePaymentType" class="field-label">결제 수단</label>
+              <select id="schedulePaymentType" class="input-base">
+                <option value="card_ok">💳 카드 가능</option>
+                <option value="cash_preferred">💴 현금 권장</option>
+                <option value="cash_only">💵 현금 필수 (Cash Only)</option>
+              </select>
+            </div>
+            <div class="field-group field-cash-cost">
+              <label for="scheduleCashCost" class="field-label">1인 예상 현금 (원)</label>
+              <input
+                type="number"
+                id="scheduleCashCost"
+                class="input-base input-amount"
+                placeholder="카드 가능 시 0"
+                min="0"
+                step="1000"
+                inputmode="numeric"
+              >
+            </div>
+            <div class="field-group field-admission-cost">
+              <label for="scheduleAdmissionCost" class="field-label">성인 1인 입장료 (원)</label>
+              <input
+                type="number"
+                id="scheduleAdmissionCost"
+                class="input-base input-amount"
+                placeholder="무료 시 0"
+                value="0"
+                min="0"
+                step="1000"
+                inputmode="numeric"
+              >
+            </div>
+          </div>
+          <div class="schedule-form-row schedule-form-bottom">
+            <div class="field-group field-memo">
+              <label for="scheduleMemo" class="field-label">간단 메모</label>
+              <input
+                type="text"
+                id="scheduleMemo"
+                class="input-base"
+                placeholder="예: 일출 감상 후 근처 카페 들르기"
+                autocomplete="off"
+              >
+            </div>
+            <button type="submit" class="btn-primary schedule-submit-btn">일정 추가</button>
+          </div>
+          <p class="field-hint error-hint" id="scheduleErrorHint" hidden></p>
+        </form>
+
+        <!-- 일정 목록 -->
+        <ul class="schedule-list" id="scheduleList" aria-label="선택된 일차의 일정 목록"></ul>
+      </section>
+
+      <!-- 오른쪽: 준비물 체크리스트 + 경비 기록장 -->
+      <div class="side-column">
+        <!-- 준비물 체크리스트 -->
+        <section class="card checklist-card" aria-labelledby="checklistHeading">
+          <div class="card-header">
+            <div class="card-title-status-row">
+              <h2 id="checklistHeading" class="card-title">준비물 체크리스트</h2>
+              <span class="count-pill" id="checklistProgressText">0 / 0 완료</span>
+            </div>
+            <div class="checklist-header-actions">
+              <button type="button" class="btn-ghost btn-xs" id="dedupeChecklistBtn" title="유사·중복 준비물 정리">
+                🧹 중복 정리
+              </button>
+              <button
+                type="button"
+                class="btn-section-collapse"
+                id="checklistCollapseBtn"
+                aria-expanded="true"
+                aria-controls="checklistCardBody"
+              >
+                접기 ▲
+              </button>
+            </div>
+          </div>
+
+          <div class="card-collapse-body" id="checklistCardBody">
+            <div class="progress-track" aria-hidden="true">
+              <div class="progress-fill" id="checklistProgressBar"></div>
+            </div>
+
+            <form class="inline-add-form" id="checklistForm" novalidate>
+              <label for="checklistInput" class="sr-only">준비물 항목 입력</label>
+              <input
+                type="text"
+                id="checklistInput"
+                class="input-base"
+                placeholder="준비물 입력 (예: 여권, 보조배터리)"
+                autocomplete="off"
+              >
+              <button type="submit" class="btn-primary">추가</button>
+            </form>
+
+            <ul class="checklist-items" id="checklistItems" aria-label="준비물 목록"></ul>
+          </div>
+        </section>
+
+        <!-- 경비 기록장 -->
+        <section class="card expense-card" aria-labelledby="expenseHeading">
+          <div class="card-header">
+            <h2 id="expenseHeading" class="card-title">경비 기록장</h2>
+            <span class="count-pill" id="expenseCount">0건</span>
+          </div>
+
+          <div class="expense-controls-row">
+            <div class="expense-split-toggle" role="group" aria-label="경비 정산 방식 선택">
+              <button
+                type="button"
+                class="expense-split-btn is-active"
+                id="expenseModeTotalBtn"
+                data-expense-split="total"
+                aria-pressed="true"
+              >
+                💰 전체 경비
+              </button>
+              <button
+                type="button"
+                class="expense-split-btn"
+                id="expenseModePerPersonBtn"
+                data-expense-split="per_person"
+                aria-pressed="false"
+              >
+                👥 1/N 정산 (<span id="expenseSplitRatioText">1/1</span>)
+              </button>
+            </div>
+            <div class="expense-meal-actions">
+              <button type="button" class="btn-ghost btn-xs" id="refreshMealExpensesBtn" title="일정의 추천 식당 예상 식비를 경비에 반영">
+                🔄 추천 식당 식비 다시 불러오기
+              </button>
+              <button type="button" class="btn-ghost btn-xs is-danger-text" id="clearMealExpensesBtn" title="자동 등록된 예상 식비 항목만 삭제">
+                🍽️ 예상 식비 일괄 삭제
+              </button>
+              <button type="button" class="btn-ghost btn-xs" id="refreshAdmissionExpensesBtn" title="일정 내 관광지·체험 예상 입장료를 경비에 반영">
+                🎟️ 예상 입장료 다시 불러오기
+              </button>
+              <button type="button" class="btn-ghost btn-xs is-danger-text" id="clearAdmissionExpensesBtn" title="자동 등록된 예상 입장료 항목만 삭제">
+                예상 입장료 일괄 삭제
+              </button>
+            </div>
+          </div>
+
+          <!-- 기준 환율 설정 바 -->
+          <div class="exchange-rate-bar" id="exchangeRateBar">
+            <div class="exchange-rate-header">
+              <button
+                type="button"
+                class="exchange-rate-toggle-btn"
+                id="exchangeRateToggleBtn"
+                aria-expanded="true"
+                aria-controls="exchangeRateBody"
+              >
+                <span>💱 기준 환율 설정</span>
+                <span class="exchange-rate-chevron" id="exchangeRateToggleChevron">접기 ▴</span>
+              </button>
+              <button type="button" class="btn-ghost btn-xs" id="fetchExchangeRateBtn">🔄 최신 환율</button>
+            </div>
+            <div class="exchange-rate-body" id="exchangeRateBody">
+              <div class="exchange-rate-grid">
+                <label class="rate-field"><span>100 JPY</span><input type="number" id="rateJpyInput" class="input-base input-rate" step="0.1" min="1"></label>
+                <label class="rate-field"><span>1 USD</span><input type="number" id="rateUsdInput" class="input-base input-rate" step="1" min="1"></label>
+                <label class="rate-field"><span>1 EUR</span><input type="number" id="rateEurInput" class="input-base input-rate" step="1" min="1"></label>
+                <label class="rate-field"><span>1 TWD</span><input type="number" id="rateTwdInput" class="input-base input-rate" step="0.1" min="1"></label>
+                <label class="rate-field"><span>100 VND</span><input type="number" id="rateVndInput" class="input-base input-rate" step="0.1" min="0.1"></label>
+                <label class="rate-field"><span>1 THB</span><input type="number" id="rateThbInput" class="input-base input-rate" step="0.1" min="1"></label>
+              </div>
+              <p class="exchange-rate-status" id="exchangeRateStatusText">기본 기준 환율 적용 중</p>
+            </div>
+          </div>
+
+          <div class="expense-summary">
+            <div class="expense-summary-main">
+              <span class="expense-summary-label" id="expenseSummaryLabel">총 지출액</span>
+              <div class="expense-summary-total-wrap">
+                <strong class="expense-summary-total" id="expenseTotal">0원</strong>
+                <span class="expense-summary-sub" id="expenseTotalSub" hidden></span>
+              </div>
+            </div>
+            <div class="expense-per-person" id="expensePerPersonRow" hidden>
+              <span id="expensePerPersonLabel">1인당 예상 경비</span>
+              <strong id="expensePerPersonAmount">0원</strong>
+            </div>
+            <div class="expense-category-grid" id="expenseCategoryBreakdown" hidden></div>
+          </div>
+
+          <!-- 환전 필요 금액 (필요 현금) 계산기 -->
+          <div class="cash-calculator-box" id="cashCalculatorBox">
+            <div class="cash-calc-header">
+              <strong class="cash-calc-title" id="cashCalcTitle">💵 현금 · 환전 필요 금액 계산기</strong>
+              <select id="cashCalcTargetCurrency" class="input-base cash-currency-select" aria-label="환산 현지 통화 선택">
+                <option value="JPY">JPY (엔)</option>
+                <option value="USD">USD (달러)</option>
+                <option value="EUR">EUR (유로)</option>
+                <option value="TWD">TWD (대만달러)</option>
+                <option value="VND">VND (동)</option>
+                <option value="THB">THB (바트)</option>
+              </select>
+            </div>
+            <div class="cash-calc-total-row">
+              <div>
+                <strong class="cash-calc-total-krw" id="cashCalcTotalKRW">0원</strong>
+                <span class="cash-calc-per-person" id="cashCalcPerPersonSub" hidden></span>
+              </div>
+              <span class="cash-calc-foreign" id="cashCalcForeignAmount">약 0 JPY</span>
+            </div>
+            <div class="cash-calc-breakdown">
+              <div class="cash-calc-line"><span>현금 필수(Cash Only)</span><strong id="cashOnlySumText">0원</strong></div>
+              <div class="cash-calc-line"><span>현금 권장</span><strong id="cashPreferredSumText">0원</strong></div>
+              <div class="cash-calc-line"><span>수동 현금 지출</span><strong id="cashManualSumText">0원</strong></div>
+              <div class="cash-calc-line is-buffer">
+                <label class="cash-buffer-label" for="cashBufferCheckbox">
+                  <input type="checkbox" id="cashBufferCheckbox" checked>
+                  <span>비상 현금 예비비 (15%)</span>
+                </label>
+                <strong id="cashBufferAmountText">0원</strong>
+              </div>
+            </div>
+          </div>
+
+          <form class="expense-form" id="expenseForm" novalidate>
+            <div class="expense-inputs">
+              <label for="expenseCategory" class="sr-only">경비 카테고리</label>
+              <select id="expenseCategory" class="input-base expense-category-select" aria-label="경비 카테고리">
+                <option value="기타">기타</option>
+                <option value="식비">식비</option>
+                <option value="교통·항공">교통·항공</option>
+                <option value="숙박">숙박</option>
+                <option value="관광·입장료">관광·입장료</option>
+                <option value="관광·쇼핑">관광·쇼핑</option>
+              </select>
+              <label for="expensePaymentMethod" class="sr-only">결제 수단</label>
+              <select id="expensePaymentMethod" class="input-base expense-paymethod-select" aria-label="결제 수단">
+                <option value="card">💳 카드</option>
+                <option value="cash">💵 현금</option>
+              </select>
+              <label for="expenseCurrency" class="sr-only">통화 선택</label>
+              <select id="expenseCurrency" class="input-base expense-currency-select" aria-label="통화 선택">
+                <option value="KRW">KRW 원</option>
+                <option value="JPY">JPY 엔</option>
+                <option value="USD">USD 달러</option>
+                <option value="EUR">EUR 유로</option>
+                <option value="TWD">TWD 대만$</option>
+                <option value="VND">VND 동</option>
+                <option value="THB">THB 바트</option>
+              </select>
+            </div>
+            <div class="expense-inputs expense-inputs-main">
+              <label for="expenseTitle" class="sr-only">경비 항목명</label>
+              <input
+                type="text"
+                id="expenseTitle"
+                class="input-base"
+                placeholder="항목 (예: 라멘, 입장권)"
+                autocomplete="off"
+              >
+              <label for="expenseAmount" class="sr-only">금액</label>
+              <input
+                type="number"
+                id="expenseAmount"
+                class="input-base input-amount"
+                placeholder="금액"
+                min="0"
+                step="any"
+                inputmode="decimal"
+              >
+            </div>
+            <button type="submit" class="btn-primary expense-submit-btn">추가</button>
+          </form>
+          <p class="field-hint error-hint" id="expenseErrorHint" hidden></p>
+
+          <div class="expense-filter-chips" id="expenseCategoryFilters" role="tablist" aria-label="경비 카테고리 필터">
+            <button type="button" class="expense-filter-chip is-active" data-expense-filter="all" role="tab" aria-selected="true">전체</button>
+            <button type="button" class="expense-filter-chip" data-expense-filter="교통·항공" role="tab" aria-selected="false">교통·항공</button>
+            <button type="button" class="expense-filter-chip" data-expense-filter="숙박" role="tab" aria-selected="false">숙박</button>
+            <button type="button" class="expense-filter-chip" data-expense-filter="식비" role="tab" aria-selected="false">식비</button>
+            <button type="button" class="expense-filter-chip" data-expense-filter="관광·입장료" role="tab" aria-selected="false">관광·입장료</button>
+            <button type="button" class="expense-filter-chip" data-expense-filter="기타" role="tab" aria-selected="false">기타</button>
+          </div>
+
+          <ul class="expense-list" id="expenseList" aria-label="경비 지출 목록"></ul>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- 일정 수정 모달 -->
+  <div class="modal-backdrop" id="editModal" hidden role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 id="editModalTitle" class="modal-title">일정 수정</h3>
+        <button type="button" class="icon-btn" id="closeEditModalBtn" aria-label="닫기">×</button>
+      </div>
+      <form id="editScheduleForm" novalidate>
+        <div class="modal-body">
+          <div class="field-group">
+            <label for="editScheduleTime" class="field-label">시간</label>
+            <input type="time" id="editScheduleTime" class="input-base">
+          </div>
+          <div class="field-group">
+            <label for="editSchedulePlace" class="field-label">장소명 <span class="required">*</span></label>
+            <input type="text" id="editSchedulePlace" class="input-base" required autocomplete="off">
+          </div>
+          <div class="field-group">
+            <label for="editScheduleMemo" class="field-label">간단 메모</label>
+            <input type="text" id="editScheduleMemo" class="input-base" placeholder="메모를 입력하세요" autocomplete="off">
+          </div>
+          <div class="schedule-form-row schedule-form-meta-row">
+            <div class="field-group">
+              <label for="editSchedulePaymentType" class="field-label">결제 수단</label>
+              <select id="editSchedulePaymentType" class="input-base">
+                <option value="card_ok">💳 카드 가능</option>
+                <option value="cash_preferred">💴 현금 권장</option>
+                <option value="cash_only">💵 현금 필수 (Cash Only)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="editScheduleCashCost" class="field-label">1인당 예상 현금 (원)</label>
+              <input type="number" id="editScheduleCashCost" class="input-base input-amount" min="0" step="1000" inputmode="numeric">
+            </div>
+            <div class="field-group">
+              <label for="editScheduleAdmissionCost" class="field-label">성인 1인 입장료 (원)</label>
+              <input type="number" id="editScheduleAdmissionCost" class="input-base input-amount" value="0" min="0" step="1000" inputmode="numeric">
+            </div>
+          </div>
+          <p class="field-hint error-hint" id="editErrorHint" hidden></p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-ghost" id="cancelEditBtn">취소</button>
+          <button type="submit" class="btn-primary">변경 저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 내 여행 보관함 모달 -->
+  <div class="modal-backdrop" id="archiveModal" hidden role="dialog" aria-modal="true" aria-labelledby="archiveModalTitle">
+    <div class="modal-panel modal-panel-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="archiveModalTitle" class="modal-title">📂 내 여행 보관함</h3>
+          <p class="modal-subtitle">저장한 해외·국내 여행 일정을 언제든 열고 수정하거나 복제해 비교할 수 있습니다.</p>
+        </div>
+        <button type="button" class="icon-btn" id="closeArchiveModalBtn" aria-label="닫기">×</button>
+      </div>
+      <div class="archive-filter-bar" role="tablist" aria-label="보관함 필터">
+        <button type="button" class="archive-filter-btn is-active" data-archive-filter="all" role="tab" aria-selected="true">전체</button>
+        <button type="button" class="archive-filter-btn" data-archive-filter="overseas" role="tab" aria-selected="false">✈️ 해외여행</button>
+        <button type="button" class="archive-filter-btn" data-archive-filter="domestic" role="tab" aria-selected="false">🚗 국내여행</button>
+        <div class="archive-backup-actions">
+          <button type="button" class="btn-ghost btn-xs" id="exportArchiveBackupBtn">📤 전체 데이터 백업 (.json)</button>
+          <button type="button" class="btn-ghost btn-xs" id="importArchiveBackupBtn">📥 백업 파일 복원</button>
+          <input type="file" id="importArchiveBackupInput" accept="application/json,.json" hidden>
+        </div>
+      </div>
+      <div class="modal-body archive-modal-body">
+        <ul class="archive-list" id="archiveList" aria-label="저장된 여행 목록"></ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- 일정 저장 / 이름 변경 모달 -->
+  <div class="modal-backdrop" id="saveTripModal" hidden role="dialog" aria-modal="true" aria-labelledby="saveTripModalTitle">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 id="saveTripModalTitle" class="modal-title">현재 일정 저장</h3>
+        <button type="button" class="icon-btn" id="closeSaveTripModalBtn" aria-label="닫기">×</button>
+      </div>
+      <form id="saveTripForm" novalidate>
+        <div class="modal-body">
+          <div class="field-group">
+            <label for="saveTripNameInput" class="field-label">보관함 저장 이름 <span class="required">*</span></label>
+            <input
+              type="text"
+              id="saveTripNameInput"
+              class="input-base"
+              placeholder="예: 삿포로 겨울 온천 4박 5일"
+              required
+              autocomplete="off"
+            >
+          </div>
+          <p class="save-trip-mode-hint" id="saveTripModeHint" hidden></p>
+          <p class="field-hint error-hint" id="saveTripErrorHint" hidden></p>
+        </div>
+        <div class="modal-footer save-trip-footer">
+          <button type="button" class="btn-ghost" id="cancelSaveTripBtn">취소</button>
+          <button type="button" class="btn-ghost" id="saveAsCopyBtn" hidden>새 이름으로 복제 저장</button>
+          <button type="submit" class="btn-primary" id="confirmSaveTripBtn">저장하기</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 일차별 컬러·번호 벌룬 코스 지도 모달 -->
+  <div class="modal-backdrop" id="courseMapModal" hidden role="dialog" aria-modal="true" aria-labelledby="courseMapModalTitle">
+    <div class="modal-panel modal-panel-xl">
+      <div class="modal-header">
+        <div>
+          <h3 id="courseMapModalTitle" class="modal-title">🗺️ 일차별 코스 지도 &amp; 구글 지도 경로</h3>
+          <p class="modal-subtitle" id="courseMapStatusText">일차별 고유 색상과 방문 순서 번호로 전체 동선을 한눈에 확인하세요.</p>
+        </div>
+        <button type="button" class="icon-btn" id="closeCourseMapModalBtn" aria-label="닫기">×</button>
+      </div>
+
+      <div class="course-map-toolbar">
+        <div class="course-map-filters" id="courseMapFilters" role="tablist" aria-label="일차별 지도 필터"></div>
+      </div>
+
+      <div class="modal-body course-map-body">
+        <div class="course-map-canvas" id="courseMapCanvas" aria-label="일차별 여행 코스 인터랙티브 지도"></div>
+        <div class="course-map-chips" id="courseMapPlaceChips" aria-label="지도 장소 바로가기 목록"></div>
+        <p class="field-hint error-hint" id="courseMapErrorHint" hidden></p>
+
+        <div class="course-map-links-section">
+          <div class="course-map-links-header">
+            <strong>일차별 구글 지도 순서 경로 바로가기</strong>
+            <button type="button" class="btn-primary btn-sm" id="downloadMyMapsCsvBtn">
+              📥 구글 내 지도(My Maps)용 CSV 다운로드
+            </button>
+          </div>
+          <div class="course-map-route-buttons" id="courseMapRouteButtons"></div>
+          <p class="course-map-mymaps-tip">
+            💡 <strong>Google 내 지도(My Maps) 활용 팁:</strong> 다운로드한 CSV를 Google My Maps에서 <strong>[가져오기]</strong>로 열고 '일차' 기준으로 스타일을 지정하면, 일차별 색상·순서 번호 벌룬 지도로 영구 저장해 모바일에서 볼 수 있습니다.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 시각화 이미지 크게 보기 라이트박스 모달 -->
+  <div class="modal-backdrop lightbox-backdrop" id="visualLightboxModal" hidden role="dialog" aria-modal="true" aria-label="일정 시각화 이미지 확대 보기">
+    <div class="lightbox-panel">
+      <button type="button" class="lightbox-close-btn" id="closeLightboxBtn" aria-label="확대 보기 닫기">×</button>
+      <img id="lightboxImg" class="lightbox-img" alt="확대된 여행 일정 시각화 이미지">
+    </div>
+  </div>
+
+  <!-- 우천 플랜 B 비교 모달 -->
+  <div class="modal-backdrop" id="rainyPlanBModal" hidden role="dialog" aria-modal="true" aria-labelledby="rainyPlanBModalTitle">
+    <div class="modal-panel modal-panel-xl">
+      <div class="modal-header">
+        <div>
+          <h3 id="rainyPlanBModalTitle" class="modal-title">☔ 우천 · 실내 플랜 B 코스 비교</h3>
+          <p class="modal-subtitle" id="rainyPlanBSubtitle">기존 숙소와 식사 동선은 유지하고 야외 일정만 실내 명소로 대체합니다.</p>
+        </div>
+        <button type="button" class="icon-btn" id="closeRainyPlanBModalBtn" aria-label="닫기">×</button>
+      </div>
+      <div class="modal-body rainy-modal-body">
+        <div class="ai-loading-box" id="rainyPlanBLoading" hidden role="status" aria-live="polite">
+          <span class="ai-spinner" aria-hidden="true"></span>
+          <div class="ai-loading-copy">
+            <strong>비 오는 날 쾌적한 실내 대체 코스를 구성하고 있습니다...</strong>
+            <span>확정 숙소와 맛집 동선을 유지한 채 인근 실내 전시관·쇼핑몰·카페를 검증 중입니다.</span>
+          </div>
+        </div>
+        <p class="field-hint error-hint" id="rainyPlanBError" hidden></p>
+        <div id="rainyPlanBComparisonWrap" hidden>
+          <p class="rainy-reason-box" id="rainyPlanBReason"></p>
+          <div class="rainy-compare-grid">
+            <div class="rainy-compare-col">
+              <h4 class="rainy-col-title">기존 일정</h4>
+              <ul class="rainy-compare-list" id="rainyOriginalList"></ul>
+            </div>
+            <div class="rainy-compare-col is-plan-b">
+              <h4 class="rainy-col-title">☔ 추천 플랜 B (실내 중심)</h4>
+              <ul class="rainy-compare-list" id="rainyPlanBList"></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-ghost" id="cancelRainyPlanBBtn">닫기</button>
+        <button type="button" class="btn-primary" id="applyRainyPlanBBtn" hidden>이 플랜 B로 일차 교체</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 선택형 입장 비밀번호 잠금 모달 -->
+  <div class="modal-backdrop app-lock-backdrop" id="appLockModal" hidden role="dialog" aria-modal="true" aria-labelledby="appLockTitle">
+    <div class="modal-panel app-lock-panel">
+      <div class="modal-header">
+        <div>
+          <h3 id="appLockTitle" class="modal-title">🔒 여행 플래너 입장 인증</h3>
+          <p class="modal-subtitle" id="appLockSubtitle">비밀번호가 설정된 서버입니다. 입장 비밀번호를 입력해 주세요.</p>
+        </div>
+      </div>
+      <form id="appLockForm" class="modal-body" autocomplete="off">
+        <label class="field-label" for="appLockPasswordInput">입장 비밀번호</label>
+        <input
+          type="password"
+          id="appLockPasswordInput"
+          class="text-input"
+          placeholder="비밀번호를 입력하세요"
+          autocomplete="current-password"
+          required
+        >
+        <p class="field-hint error-hint" id="appLockError" hidden></p>
+        <div class="app-lock-actions">
+          <button type="submit" class="btn-primary app-lock-submit" id="appLockSubmitBtn">잠금 해제</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="app-toast" id="appToast" hidden role="status" aria-live="polite"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="./holidays.js?v=21"></script>
+  <script src="./airports.js?v=21"></script>
+  <script src="./app.js?v=21"></script>
+</body>
+</html>

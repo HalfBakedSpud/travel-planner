@@ -1,0 +1,14 @@
+{
+  "name": "travel-planner",
+  "version": "1.0.0",
+  "description": "개인용 여행 플래너 및 AI 맞춤 가성비 항공권 추천 웹 앱",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@google/genai": "^1.0.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  }
+}
