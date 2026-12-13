@@ -3622,6 +3622,29 @@ JSON 형식으로만 응답:
   }
 });
 
+function sanitizeRoomId(rawRoomId) {
+  const trimmed = String(rawRoomId ?? "").trim();
+  if (!trimmed) return "default";
+  return trimmed.slice(0, 50);
+}
+
+function hashRoomPassword(rawPassword) {
+  const str = String(rawPassword ?? "");
+  if (!str) return "";
+  return crypto.createHash("sha256").update(str).digest("hex");
+}
+
+function stripRoomPasswordHash(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return { cleanPayload: payload || null, storedHash: "" };
+  }
+  const { __roomPasswordHash, ...cleanPayload } = payload;
+  return {
+    cleanPayload,
+    storedHash: typeof __roomPasswordHash === "string" ? __roomPasswordHash : "",
+  };
+}
+
 app.get("/api/cloud-sync", async (req, res) => {
   if (!supabase) {
     return res.json({
@@ -3633,20 +3656,50 @@ app.get("/api/cloud-sync", async (req, res) => {
     });
   }
   try {
+    const roomId = sanitizeRoomId(req.query?.roomId);
+    const roomPwd = String(req.headers["x-room-password"] || "");
+
     const { data, error } = await supabase
       .from("planner_sync")
       .select("payload, updated_at")
-      .eq("id", "default")
+      .eq("id", roomId)
       .maybeSingle();
     if (error) throw error;
+
     if (!data) {
-      return res.json({ ok: true, configured: true, payload: null, updated_at: null });
+      return res.json({
+        ok: true,
+        configured: true,
+        roomId,
+        payload: null,
+        updated_at: null,
+        isNewRoom: true,
+        hasPassword: false,
+      });
     }
+
+    const { cleanPayload, storedHash } = stripRoomPasswordHash(data.payload);
+    if (storedHash) {
+      const inputHash = hashRoomPassword(roomPwd);
+      if (!inputHash || !timingSafeStringEqual(inputHash, storedHash)) {
+        return res.status(403).json({
+          ok: false,
+          configured: true,
+          code: "ROOM_AUTH_FAILED",
+          hasPassword: true,
+          message: "방 비밀번호가 필요하거나 일치하지 않습니다.",
+        });
+      }
+    }
+
     return res.json({
       ok: true,
       configured: true,
-      payload: data.payload || null,
+      roomId,
+      payload: cleanPayload,
       updated_at: data.updated_at || null,
+      isNewRoom: false,
+      hasPassword: Boolean(storedHash),
     });
   } catch (err) {
     console.error("[GET /api/cloud-sync] Error:", err.message || err);
@@ -3668,21 +3721,64 @@ app.post("/api/cloud-sync", async (req, res) => {
     });
   }
   try {
-    const { payload } = req.body || {};
-    if (!payload || typeof payload !== "object") {
+    const roomId = sanitizeRoomId(req.body?.roomId);
+    const payload = req.body?.payload;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
       return res.status(400).json({
         ok: false,
         configured: true,
         error: "동기화할 payload 데이터가 올바르지 않습니다.",
       });
     }
+
+    const roomPwd = String(req.headers["x-room-password"] || "");
+    const hasNewPwdHeader = Object.prototype.hasOwnProperty.call(req.headers, "x-new-room-password");
+    const newRoomPwd = hasNewPwdHeader ? String(req.headers["x-new-room-password"] || "") : "";
+
+    const { data: existingRow, error: fetchErr } = await supabase
+      .from("planner_sync")
+      .select("payload")
+      .eq("id", roomId)
+      .maybeSingle();
+    if (fetchErr) throw fetchErr;
+
+    const existingHash =
+      existingRow && typeof existingRow.payload?.__roomPasswordHash === "string"
+        ? existingRow.payload.__roomPasswordHash
+        : "";
+
+    if (existingHash) {
+      const inputHash = hashRoomPassword(roomPwd);
+      if (!inputHash || !timingSafeStringEqual(inputHash, existingHash)) {
+        return res.status(403).json({
+          ok: false,
+          configured: true,
+          code: "ROOM_AUTH_FAILED",
+          hasPassword: true,
+          message: "방 비밀번호가 필요하거나 일치하지 않습니다.",
+        });
+      }
+    }
+
+    let nextHash = existingHash;
+    if (hasNewPwdHeader) {
+      nextHash = newRoomPwd ? hashRoomPassword(newRoomPwd) : "";
+    } else if (!existingRow && roomPwd) {
+      nextHash = hashRoomPassword(roomPwd);
+    }
+
+    const { cleanPayload } = stripRoomPasswordHash(payload);
+    const payloadToSave = nextHash
+      ? { ...cleanPayload, __roomPasswordHash: nextHash }
+      : cleanPayload;
+
     const updatedAt = new Date().toISOString();
     const { data, error } = await supabase
       .from("planner_sync")
       .upsert(
         {
-          id: "default",
-          payload,
+          id: roomId,
+          payload: payloadToSave,
           updated_at: updatedAt,
         },
         { onConflict: "id" }
@@ -3693,7 +3789,9 @@ app.post("/api/cloud-sync", async (req, res) => {
     return res.json({
       ok: true,
       configured: true,
+      roomId,
       updated_at: data?.updated_at || updatedAt,
+      hasPassword: Boolean(nextHash),
     });
   } catch (err) {
     console.error("[POST /api/cloud-sync] Error:", err.message || err);

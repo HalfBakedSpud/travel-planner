@@ -12,7 +12,7 @@
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     crossorigin=""
   >
-  <link rel="stylesheet" href="./styles.css?v=25">
+  <link rel="stylesheet" href="./styles.css?v=26">
 </head>
 <body>
   <div class="app-shell">
@@ -40,6 +40,9 @@
           <span id="saveStatusText">자동 저장됨</span>
         </div>
         <span class="cloud-sync-status" id="cloudSyncStatus" role="status" aria-live="polite">☁️ 동기화 확인 중...</span>
+        <button type="button" class="btn-ghost btn-sm btn-room-status" id="openRoomModalBtn" title="동기화 방(Room ID) 및 비밀번호 설정">
+          🔑 방: <span id="currentRoomLabel">default</span>
+        </button>
         <button type="button" class="btn-ghost btn-sm" id="cloudPullBtn" title="클라우드에 저장된 최신 일정 불러오기">
           🔄 클라우드 최신 불러오기
         </button>
@@ -1931,11 +1934,74 @@
     </div>
   </div>
 
+  <!-- 클라우드 동기화 방(Room ID) 및 비밀번호 설정 모달 -->
+  <div class="modal-backdrop" id="roomSyncModal" hidden role="dialog" aria-modal="true" aria-labelledby="roomSyncModalTitle">
+    <div class="modal-panel room-sync-panel">
+      <div class="modal-header">
+        <div>
+          <h3 id="roomSyncModalTitle" class="modal-title">🔑 동기화 방(Room) 및 비밀번호 설정</h3>
+          <p class="modal-subtitle">같은 방 이름과 비밀번호를 입력하면 PC와 모바일에서 같은 일정을 자동 공유합니다.</p>
+        </div>
+        <button type="button" class="icon-btn" id="closeRoomModalBtn" aria-label="닫기">×</button>
+      </div>
+      <div class="modal-body room-sync-body">
+        <form id="roomEnterForm" class="room-sync-form" autocomplete="off">
+          <div class="field-group">
+            <label class="field-label" for="roomIdInput">① 방 이름 (Room ID)</label>
+            <input
+              type="text"
+              id="roomIdInput"
+              class="input-base"
+              maxlength="50"
+              placeholder="예: default 또는 sapporo-2027"
+              autocomplete="off"
+            >
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="roomPasswordInput">② 방 비밀번호 (선택·권장)</label>
+            <input
+              type="password"
+              id="roomPasswordInput"
+              class="input-base"
+              placeholder="비밀번호가 없으면 비워두세요"
+              autocomplete="off"
+            >
+          </div>
+          <p class="field-hint error-hint" id="roomModalHint" hidden></p>
+          <button type="submit" class="btn-primary room-modal-submit" id="applyRoomSyncBtn">
+            🔄 적용 및 불러오기
+          </button>
+        </form>
+
+        <div class="room-password-section">
+          <div class="room-section-header">
+            <strong class="room-section-title">🔐 현재 방 비밀번호 변경</strong>
+            <span class="room-current-badge">현재 방: <strong id="roomChangeTargetLabel">default</strong></span>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="newRoomPasswordInput">새 비밀번호 (잠금 해제 시 비워두고 변경 클릭)</label>
+            <input
+              type="password"
+              id="newRoomPasswordInput"
+              class="input-base"
+              placeholder="새 비밀번호 입력 또는 빈 칸(해제)"
+              autocomplete="new-password"
+            >
+          </div>
+          <p class="field-hint" id="roomPasswordChangeHint" hidden></p>
+          <button type="button" class="btn-ghost room-modal-submit" id="changeRoomPasswordBtn">
+            🔐 현재 방 비밀번호 변경
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="app-toast" id="appToast" hidden role="status" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="./holidays.js?v=25"></script>
-  <script src="./airports.js?v=25"></script>
-  <script src="./app.js?v=25"></script>
+  <script src="./holidays.js?v=26"></script>
+  <script src="./airports.js?v=26"></script>
+  <script src="./app.js?v=26"></script>
 </body>
 </html>

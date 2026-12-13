@@ -6,6 +6,8 @@
   const ARCHIVE_STORAGE_KEY = "personal_travel_planner_archive_v1";
   const AUTH_TOKEN_KEY = "personal_travel_planner_auth_token_v1";
   const LOCAL_UPDATED_AT_KEY = "personal_travel_planner_local_updated_at_v1";
+  const SYNC_ROOM_ID_KEY = "travel_planner_sync_room_id";
+  const SYNC_ROOM_PW_KEY = "travel_planner_sync_room_pw";
   const MAX_TRIP_DAYS = 60;
   const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -316,8 +318,21 @@
     saveStatus: document.getElementById("saveStatus"),
     saveStatusText: document.getElementById("saveStatusText"),
     cloudSyncStatus: document.getElementById("cloudSyncStatus"),
+    openRoomModalBtn: document.getElementById("openRoomModalBtn"),
+    currentRoomLabel: document.getElementById("currentRoomLabel"),
     cloudPullBtn: document.getElementById("cloudPullBtn"),
     resetDataBtn: document.getElementById("resetDataBtn"),
+    roomSyncModal: document.getElementById("roomSyncModal"),
+    closeRoomModalBtn: document.getElementById("closeRoomModalBtn"),
+    roomEnterForm: document.getElementById("roomEnterForm"),
+    roomIdInput: document.getElementById("roomIdInput"),
+    roomPasswordInput: document.getElementById("roomPasswordInput"),
+    roomModalHint: document.getElementById("roomModalHint"),
+    applyRoomSyncBtn: document.getElementById("applyRoomSyncBtn"),
+    roomChangeTargetLabel: document.getElementById("roomChangeTargetLabel"),
+    newRoomPasswordInput: document.getElementById("newRoomPasswordInput"),
+    roomPasswordChangeHint: document.getElementById("roomPasswordChangeHint"),
+    changeRoomPasswordBtn: document.getElementById("changeRoomPasswordBtn"),
 
     flightCard: document.getElementById("flightCard"),
     flightCollapsedSummary: document.getElementById("flightCollapsedSummary"),
@@ -777,6 +792,59 @@
   let hasLocalEditSinceLoad = false;
   let initialCloudSyncDone = false;
 
+  function isDeviceLocalKey(key) {
+    return (
+      key === AUTH_TOKEN_KEY ||
+      key === LOCAL_UPDATED_AT_KEY ||
+      key === SYNC_ROOM_ID_KEY ||
+      key === SYNC_ROOM_PW_KEY
+    );
+  }
+
+  function getSyncRoomId() {
+    try {
+      const raw = String(localStorage.getItem(SYNC_ROOM_ID_KEY) || "").trim();
+      return raw ? raw.slice(0, 50) : "default";
+    } catch {
+      return "default";
+    }
+  }
+
+  function setSyncRoomId(roomId) {
+    try {
+      const clean = String(roomId || "").trim().slice(0, 50) || "default";
+      localStorage.setItem(SYNC_ROOM_ID_KEY, clean);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function getSyncRoomPassword() {
+    try {
+      return localStorage.getItem(SYNC_ROOM_PW_KEY) || "";
+    } catch {
+      return "";
+    }
+  }
+
+  function setSyncRoomPassword(pw) {
+    try {
+      localStorage.setItem(SYNC_ROOM_PW_KEY, String(pw || ""));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function renderRoomLabel() {
+    const roomId = getSyncRoomId();
+    if (el.currentRoomLabel) {
+      el.currentRoomLabel.textContent = roomId;
+    }
+    if (el.roomChangeTargetLabel) {
+      el.roomChangeTargetLabel.textContent = roomId;
+    }
+  }
+
   function getLocalUpdatedAt() {
     try {
       return localStorage.getItem(LOCAL_UPDATED_AT_KEY) || "";
@@ -796,10 +864,11 @@
 
   function setCloudSyncStatus(statusType, text) {
     if (!el.cloudSyncStatus) return;
-    el.cloudSyncStatus.classList.remove("is-synced", "is-syncing", "is-offline");
+    el.cloudSyncStatus.classList.remove("is-synced", "is-syncing", "is-offline", "is-locked");
     if (statusType === "synced") el.cloudSyncStatus.classList.add("is-synced");
     else if (statusType === "syncing") el.cloudSyncStatus.classList.add("is-syncing");
     else if (statusType === "offline") el.cloudSyncStatus.classList.add("is-offline");
+    else if (statusType === "locked") el.cloudSyncStatus.classList.add("is-locked");
     el.cloudSyncStatus.textContent = text;
   }
 
@@ -827,7 +896,7 @@
     const storage = {};
     try {
       Object.keys(localStorage).forEach((key) => {
-        if (key === AUTH_TOKEN_KEY || key === LOCAL_UPDATED_AT_KEY) return;
+        if (isDeviceLocalKey(key)) return;
         const val = localStorage.getItem(key);
         if (val !== null) storage[key] = val;
       });
@@ -841,6 +910,14 @@
     };
   }
 
+  function clearTripLocalStorageKeys() {
+    Object.keys(localStorage).forEach((key) => {
+      if (!isDeviceLocalKey(key)) {
+        localStorage.removeItem(key);
+      }
+    });
+  }
+
   function applyCloudStoragePayload(payload, serverUpdatedAt) {
     if (!payload || typeof payload !== "object") return false;
     const storageMap =
@@ -852,14 +929,10 @@
     isApplyingCloudSync = true;
     clearTimeout(cloudSyncTimer);
     try {
-      Object.keys(localStorage).forEach((key) => {
-        if (key !== AUTH_TOKEN_KEY && key !== LOCAL_UPDATED_AT_KEY) {
-          localStorage.removeItem(key);
-        }
-      });
+      clearTripLocalStorageKeys();
 
       Object.entries(storageMap).forEach(([key, val]) => {
-        if (!key || key === AUTH_TOKEN_KEY || key === LOCAL_UPDATED_AT_KEY || val === null || val === undefined) return;
+        if (!key || isDeviceLocalKey(key) || val === null || val === undefined) return;
         const strVal = typeof val === "string" ? val : JSON.stringify(val);
         try {
           localStorage.setItem(key, strVal);
@@ -897,34 +970,69 @@
     }
   }
 
+  function openRoomSyncModal(errorMsg = "") {
+    if (!el.roomSyncModal) return;
+    renderRoomLabel();
+    if (el.roomIdInput) el.roomIdInput.value = getSyncRoomId();
+    if (el.roomPasswordInput) el.roomPasswordInput.value = getSyncRoomPassword();
+    if (el.newRoomPasswordInput) el.newRoomPasswordInput.value = "";
+    showHint(el.roomModalHint, errorMsg);
+    showHint(el.roomPasswordChangeHint, "");
+    el.roomSyncModal.hidden = false;
+    setTimeout(() => {
+      el.roomIdInput?.focus();
+    }, 30);
+  }
+
+  function closeRoomSyncModal() {
+    if (!el.roomSyncModal) return;
+    el.roomSyncModal.hidden = true;
+    showHint(el.roomModalHint, "");
+    showHint(el.roomPasswordChangeHint, "");
+  }
+
   async function pullFromCloud({ manual = false } = {}) {
     if (window.location.protocol === "file:") {
       setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
       return;
     }
+    const roomId = getSyncRoomId();
+    const roomPw = getSyncRoomPassword();
+    renderRoomLabel();
     if (manual && el.cloudPullBtn) {
       el.cloudPullBtn.disabled = true;
     }
     setCloudSyncStatus("syncing", "☁️ 동기화 중...");
     try {
-      const res = await fetch("/api/cloud-sync");
-      if (!res.ok) {
-        if (res.status === 401) {
-          setCloudSyncStatus("offline", "🔒 인증 필요");
-          return;
-        }
-        throw new Error("클라우드 동기화 조회 실패");
+      const res = await fetch(`/api/cloud-sync?roomId=${encodeURIComponent(roomId)}`, {
+        headers: {
+          "x-room-password": roomPw,
+        },
+      });
+      if (res.status === 401) {
+        setCloudSyncStatus("offline", "🔒 인증 필요");
+        return;
       }
       const data = await res.json();
+      if (res.status === 403 || data.code === "ROOM_AUTH_FAILED") {
+        setCloudSyncStatus("locked", "🔒 방 잠금 오류");
+        if (manual) {
+          openRoomSyncModal("방 비밀번호가 필요하거나 일치하지 않습니다.");
+        }
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(data.error || "클라우드 동기화 조회 실패");
+      }
       if (!data.configured) {
         setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
         if (manual) showToast("Supabase가 아직 설정되지 않아 로컬 저장 모드로 동작 중입니다.");
         return;
       }
 
-      if (!data.payload) {
+      if (!data.payload || data.isNewRoom) {
         setCloudSyncStatus("synced", "☁️ 클라우드 동기화됨");
-        if (manual) showToast("클라우드에 아직 저장된 일정이 없습니다.");
+        if (manual) showToast(`'${roomId}' 방에 아직 저장된 일정이 없습니다.`);
         return;
       }
 
@@ -936,7 +1044,7 @@
         const applied = applyCloudStoragePayload(data.payload, data.updated_at);
         if (applied) {
           setCloudSyncStatus("synced", "☁️ 클라우드 동기화됨");
-          showToast(manual ? "클라우드의 최신 일정을 불러왔습니다!" : "클라우드에서 최신 일정을 동기화했습니다.");
+          showToast(manual ? `'${roomId}' 방의 최신 일정을 불러왔습니다!` : `'${roomId}' 방에서 최신 일정을 동기화했습니다.`);
           return;
         }
       }
@@ -953,34 +1061,52 @@
     }
   }
 
-  async function pushToCloud() {
-    if (window.__isRestoring || isApplyingCloudSync || window.location.protocol === "file:") return;
+  async function pushToCloud({ targetRoomId = null, targetPassword = null, newPassword = undefined } = {}) {
+    if (window.__isRestoring || isApplyingCloudSync || window.location.protocol === "file:") return { ok: false };
+    const roomId = targetRoomId || getSyncRoomId();
+    const roomPw = targetPassword !== null ? targetPassword : getSyncRoomPassword();
     setCloudSyncStatus("syncing", "☁️ 동기화 중...");
     try {
+      const headers = {
+        "Content-Type": "application/json",
+        "x-room-password": roomPw,
+      };
+      if (newPassword !== undefined) {
+        headers["x-new-room-password"] = String(newPassword || "");
+      }
       const res = await fetch("/api/cloud-sync", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ payload: buildCloudStoragePayload() }),
+        headers,
+        body: JSON.stringify({
+          roomId,
+          payload: buildCloudStoragePayload(),
+        }),
       });
-      if (!res.ok) {
-        if (res.status === 401) {
-          setCloudSyncStatus("offline", "🔒 인증 필요");
-          return;
-        }
-        throw new Error("클라우드 업로드 실패");
+      if (res.status === 401) {
+        setCloudSyncStatus("offline", "🔒 인증 필요");
+        return { ok: false, status: 401 };
       }
       const data = await res.json();
+      if (res.status === 403 || data.code === "ROOM_AUTH_FAILED") {
+        setCloudSyncStatus("locked", "🔒 방 잠금 오류");
+        return { ok: false, status: 403, data };
+      }
+      if (!res.ok) {
+        throw new Error(data.error || "클라우드 업로드 실패");
+      }
       if (!data.ok || !data.configured) {
         setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
-        return;
+        return { ok: false, data };
       }
       if (data.updated_at) {
         setLocalUpdatedAt(data.updated_at);
       }
       hasLocalEditSinceLoad = false;
       setCloudSyncStatus("synced", "☁️ 클라우드 동기화됨");
+      return { ok: true, data };
     } catch {
       setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
+      return { ok: false };
     }
   }
 
@@ -3753,6 +3879,7 @@
   }
 
   function renderAll() {
+    renderRoomLabel();
     renderModeAndArchiveHeader();
     renderTripInfo();
     renderFlight();
@@ -8482,7 +8609,7 @@
     const storage = {};
     try {
       Object.keys(localStorage).forEach((key) => {
-        if (key === AUTH_TOKEN_KEY) return;
+        if (isDeviceLocalKey(key)) return;
         const val = localStorage.getItem(key);
         if (val !== null) {
           storage[key] = val;
@@ -8528,16 +8655,12 @@
       window.__isRestoring = true;
       clearTimeout(saveToastTimer);
 
-      // 기존 여행 관련 localStorage 데이터를 모두 제거 (인증 토큰만 유지)
-      Object.keys(localStorage).forEach((key) => {
-        if (key !== AUTH_TOKEN_KEY) {
-          localStorage.removeItem(key);
-        }
-      });
+      // 기존 여행 관련 localStorage 데이터를 모두 제거 (방 설정 및 인증 토큰 유지)
+      clearTripLocalStorageKeys();
 
       if (isV2) {
         Object.entries(parsed.storage).forEach(([key, val]) => {
-          if (!key || key === AUTH_TOKEN_KEY || val === null || val === undefined) return;
+          if (!key || isDeviceLocalKey(key) || val === null || val === undefined) return;
           const strVal = typeof val === "string" ? val : JSON.stringify(val);
           try {
             localStorage.setItem(key, strVal);
@@ -8608,6 +8731,7 @@
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     if (!el.visualLightboxModal.hidden) closeLightbox();
+    else if (el.roomSyncModal && !el.roomSyncModal.hidden) closeRoomSyncModal();
     else if (!el.rainyPlanBModal.hidden) closeRainyPlanBModal();
     else if (!el.courseMapModal.hidden) closeCourseMapModal();
     else if (!el.saveTripModal.hidden) closeSaveTripModal();
@@ -8642,6 +8766,178 @@
   if (el.cloudPullBtn) {
     el.cloudPullBtn.addEventListener("click", () => {
       pullFromCloud({ manual: true });
+    });
+  }
+
+  if (el.openRoomModalBtn) {
+    el.openRoomModalBtn.addEventListener("click", () => openRoomSyncModal());
+  }
+  if (el.closeRoomModalBtn) {
+    el.closeRoomModalBtn.addEventListener("click", closeRoomSyncModal);
+  }
+  if (el.roomSyncModal) {
+    el.roomSyncModal.addEventListener("click", (e) => {
+      if (e.target === el.roomSyncModal) closeRoomSyncModal();
+    });
+  }
+
+  if (el.roomEnterForm) {
+    el.roomEnterForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      showHint(el.roomModalHint, "");
+      if (window.location.protocol === "file:") {
+        showHint(el.roomModalHint, "방 동기화는 로컬 또는 배포 서버 실행 시 이용할 수 있습니다.");
+        return;
+      }
+      const targetRoomId = String(el.roomIdInput?.value || "").trim().slice(0, 50) || "default";
+      const targetPassword = String(el.roomPasswordInput?.value || "");
+
+      if (el.applyRoomSyncBtn) {
+        el.applyRoomSyncBtn.disabled = true;
+        el.applyRoomSyncBtn.textContent = "확인 중...";
+      }
+
+      try {
+        const res = await fetch(`/api/cloud-sync?roomId=${encodeURIComponent(targetRoomId)}`, {
+          headers: {
+            "x-room-password": targetPassword,
+          },
+        });
+        const data = await res.json();
+
+        if (res.status === 403 || data.code === "ROOM_AUTH_FAILED") {
+          showHint(el.roomModalHint, "방 비밀번호가 일치하지 않습니다. 올바른 비밀번호를 입력해 주세요.");
+          if (targetRoomId === getSyncRoomId()) {
+            setCloudSyncStatus("locked", "🔒 방 잠금 오류");
+          }
+          el.roomPasswordInput?.focus();
+          el.roomPasswordInput?.select();
+          return;
+        }
+
+        if (!res.ok) {
+          throw new Error(data.error || "방 정보를 불러오지 못했습니다.");
+        }
+
+        if (!data.configured) {
+          showHint(el.roomModalHint, "Supabase 환경변수가 설정되지 않아 클라우드 방에 연결할 수 없습니다.");
+          return;
+        }
+
+        if (data.isNewRoom) {
+          const moveCurrent = window.confirm(
+            "새 방입니다. 현재 화면의 일정을 이 방으로 옮겨 저장할까요? (취소를 누르면 빈 일정표로 새로 시작합니다)"
+          );
+          clearTimeout(cloudSyncTimer);
+          setSyncRoomId(targetRoomId);
+          setSyncRoomPassword(targetPassword);
+          renderRoomLabel();
+
+          if (!moveCurrent) {
+            isApplyingCloudSync = true;
+            try {
+              clearTripLocalStorageKeys();
+              currentMode = "overseas";
+              archiveTrips = [];
+              state = defaultState("overseas");
+              setLocalUpdatedAt(new Date().toISOString());
+              resetTransientUiState();
+              renderAll();
+              renderArchiveList();
+            } finally {
+              isApplyingCloudSync = false;
+            }
+          } else {
+            saveState();
+          }
+
+          const pushRes = await pushToCloud({
+            targetRoomId,
+            targetPassword,
+            newPassword: targetPassword,
+          });
+          closeRoomSyncModal();
+          if (pushRes.ok) {
+            showToast(
+              moveCurrent
+                ? `'${targetRoomId}' 새 방에 현재 일정을 저장했습니다.`
+                : `'${targetRoomId}' 새 방에서 빈 일정표로 시작합니다.`
+            );
+          }
+          return;
+        }
+
+        // 기존 방 데이터 정상 조회 -> 방 정보 저장 및 즉시 화면 복원
+        clearTimeout(cloudSyncTimer);
+        setSyncRoomId(targetRoomId);
+        setSyncRoomPassword(targetPassword);
+        renderRoomLabel();
+
+        if (data.payload) {
+          applyCloudStoragePayload(data.payload, data.updated_at);
+        }
+        setCloudSyncStatus("synced", "☁️ 클라우드 동기화됨");
+        closeRoomSyncModal();
+        showToast(`'${targetRoomId}' 방의 일정을 불러왔습니다!`);
+      } catch (err) {
+        showHint(el.roomModalHint, err.message || "방 연결 중 오류가 발생했습니다.");
+      } finally {
+        if (el.applyRoomSyncBtn) {
+          el.applyRoomSyncBtn.disabled = false;
+          el.applyRoomSyncBtn.textContent = "🔄 적용 및 불러오기";
+        }
+      }
+    });
+  }
+
+  if (el.changeRoomPasswordBtn) {
+    el.changeRoomPasswordBtn.addEventListener("click", async () => {
+      showHint(el.roomPasswordChangeHint, "");
+      if (window.location.protocol === "file:") {
+        showHint(el.roomPasswordChangeHint, "로컬 또는 배포 서버 실행 시 변경할 수 있습니다.");
+        return;
+      }
+      const roomId = getSyncRoomId();
+      const oldPassword = getSyncRoomPassword();
+      const newPassword = String(el.newRoomPasswordInput?.value || "");
+
+      el.changeRoomPasswordBtn.disabled = true;
+      el.changeRoomPasswordBtn.textContent = "변경 중...";
+      try {
+        const res = await pushToCloud({
+          targetRoomId: roomId,
+          targetPassword: oldPassword,
+          newPassword,
+        });
+        if (res.status === 403) {
+          el.roomPasswordChangeHint.classList.add("error-hint");
+          showHint(
+            el.roomPasswordChangeHint,
+            "현재 방의 기존 비밀번호가 일치하지 않습니다. 먼저 위에서 올바른 비밀번호로 입장해 주세요."
+          );
+          return;
+        }
+        if (!res.ok) {
+          el.roomPasswordChangeHint.classList.add("error-hint");
+          showHint(el.roomPasswordChangeHint, "비밀번호 변경에 실패했습니다. 잠시 후 다시 시도해 주세요.");
+          return;
+        }
+
+        setSyncRoomPassword(newPassword);
+        if (el.roomPasswordInput) el.roomPasswordInput.value = newPassword;
+        if (el.newRoomPasswordInput) el.newRoomPasswordInput.value = "";
+        el.roomPasswordChangeHint.classList.remove("error-hint");
+        showHint(
+          el.roomPasswordChangeHint,
+          newPassword
+            ? `'${roomId}' 방의 비밀번호가 설정/변경되었습니다.`
+            : `'${roomId}' 방의 비밀번호 잠금이 해제되었습니다.`
+        );
+        showToast(newPassword ? "방 비밀번호가 변경되었습니다." : "방 비밀번호 잠금이 해제되었습니다.");
+      } finally {
+        el.changeRoomPasswordBtn.disabled = false;
+        el.changeRoomPasswordBtn.textContent = "🔐 현재 방 비밀번호 변경";
+      }
     });
   }
 
