@@ -181,6 +181,7 @@
   }
 
   function saveArchiveTrips() {
+    if (window.__isRestoring) return;
     try {
       localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(archiveTrips));
     } catch {
@@ -966,6 +967,7 @@
   }
 
   function saveState() {
+    if (window.__isRestoring) return;
     try {
       state.mode = currentMode;
       localStorage.setItem(ACTIVE_MODE_KEY, currentMode);
@@ -8229,15 +8231,22 @@
 
   el.exportArchiveBackupBtn.addEventListener("click", () => {
     saveState();
+    const storage = {};
+    try {
+      Object.keys(localStorage).forEach((key) => {
+        if (key === AUTH_TOKEN_KEY) return;
+        const val = localStorage.getItem(key);
+        if (val !== null) {
+          storage[key] = val;
+        }
+      });
+    } catch {
+      // ignore storage read errors
+    }
     const payload = {
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
-      activeMode: currentMode,
-      drafts: {
-        overseas: loadState("overseas"),
-        domestic: loadState("domestic"),
-      },
-      archiveTrips,
+      storage,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -8262,33 +8271,88 @@
     try {
       const raw = await file.text();
       const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object" || (!parsed.drafts && !Array.isArray(parsed.archiveTrips))) {
+      const isV2 = Boolean(parsed && typeof parsed === "object" && parsed.storage && typeof parsed.storage === "object" && !Array.isArray(parsed.storage));
+      const isV1 = Boolean(parsed && typeof parsed === "object" && (parsed.drafts || Array.isArray(parsed.archiveTrips)));
+      if (!isV2 && !isV1) {
         throw new Error("올바른 여행 플래너 백업 JSON 파일이 아닙니다.");
       }
-      if (parsed.drafts?.overseas) {
-        localStorage.setItem(getDraftStorageKey("overseas"), JSON.stringify(normalizeLoadedState(parsed.drafts.overseas, "overseas")));
+
+      window.__isRestoring = true;
+      clearTimeout(saveToastTimer);
+
+      // 기존 여행 관련 localStorage 데이터를 모두 제거 (인증 토큰만 유지)
+      Object.keys(localStorage).forEach((key) => {
+        if (key !== AUTH_TOKEN_KEY) {
+          localStorage.removeItem(key);
+        }
+      });
+
+      if (isV2) {
+        Object.entries(parsed.storage).forEach(([key, val]) => {
+          if (!key || key === AUTH_TOKEN_KEY || val === null || val === undefined) return;
+          const strVal = typeof val === "string" ? val : JSON.stringify(val);
+          try {
+            localStorage.setItem(key, strVal);
+          } catch {
+            // 용량 초과 시 Base64 시각화 이미지 데이터만 덜어내고 나머지 일정 데이터 보존
+            try {
+              const obj = JSON.parse(strVal);
+              if (Array.isArray(obj)) {
+                const slim = obj.map((t) =>
+                  t?.snapshot?.visual?.imageDataUrl
+                    ? { ...t, snapshot: { ...t.snapshot, visual: { ...t.snapshot.visual, imageDataUrl: "" } } }
+                    : t
+                );
+                localStorage.setItem(key, JSON.stringify(slim));
+              } else if (obj?.visual?.imageDataUrl) {
+                obj.visual.imageDataUrl = "";
+                localStorage.setItem(key, JSON.stringify(obj));
+              }
+            } catch {
+              // ignore unrecoverable single-key quota errors
+            }
+          }
+        });
+      } else {
+        // 구버전(version: 1) 백업 파일 호환 복원
+        if (parsed.drafts?.overseas) {
+          localStorage.setItem(
+            getDraftStorageKey("overseas"),
+            JSON.stringify(normalizeLoadedState(parsed.drafts.overseas, "overseas"))
+          );
+        }
+        if (parsed.drafts?.domestic) {
+          localStorage.setItem(
+            getDraftStorageKey("domestic"),
+            JSON.stringify(normalizeLoadedState(parsed.drafts.domestic, "domestic"))
+          );
+        }
+        if (Array.isArray(parsed.archiveTrips)) {
+          const restoredArchive = parsed.archiveTrips.map((t) => ({
+            ...t,
+            mode: t.mode === "domestic" ? "domestic" : "overseas",
+            snapshot: normalizeLoadedState(t.snapshot, t.mode === "domestic" ? "domestic" : "overseas"),
+          }));
+          try {
+            localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(restoredArchive));
+          } catch {
+            const slimArchive = restoredArchive.map((t) =>
+              t?.snapshot?.visual?.imageDataUrl
+                ? { ...t, snapshot: { ...t.snapshot, visual: { ...t.snapshot.visual, imageDataUrl: "" } } }
+                : t
+            );
+            localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(slimArchive));
+          }
+        }
+        if (parsed.activeMode === "domestic" || parsed.activeMode === "overseas") {
+          localStorage.setItem(ACTIVE_MODE_KEY, parsed.activeMode);
+        }
       }
-      if (parsed.drafts?.domestic) {
-        localStorage.setItem(getDraftStorageKey("domestic"), JSON.stringify(normalizeLoadedState(parsed.drafts.domestic, "domestic")));
-      }
-      if (Array.isArray(parsed.archiveTrips)) {
-        archiveTrips = parsed.archiveTrips.map((t) => ({
-          ...t,
-          mode: t.mode === "domestic" ? "domestic" : "overseas",
-          snapshot: normalizeLoadedState(t.snapshot, t.mode === "domestic" ? "domestic" : "overseas"),
-        }));
-        saveArchiveTrips();
-      }
-      if (parsed.activeMode === "domestic" || parsed.activeMode === "overseas") {
-        currentMode = parsed.activeMode;
-        localStorage.setItem(ACTIVE_MODE_KEY, currentMode);
-      }
-      state = loadState(currentMode);
-      resetTransientUiState();
-      renderAll();
-      renderArchiveList();
-      showToast("백업 파일이 성공적으로 복원되었습니다!");
+
+      window.alert("복원이 완료되었습니다.");
+      window.location.reload();
     } catch (err) {
+      window.__isRestoring = false;
       window.alert(err.message || "백업 파일을 읽는 중 오류가 발생했습니다.");
     }
   });
@@ -8367,7 +8431,12 @@
   // 초기 렌더링 및 브라우저 폼 자동복원 방지
   renderAll();
   checkAppAuthLock();
+  window.addEventListener("beforeunload", () => {
+    if (window.__isRestoring) return;
+    saveState();
+  });
   window.addEventListener("pageshow", () => {
+    if (window.__isRestoring) return;
     archiveTrips = loadArchiveTrips();
     state = loadState(currentMode);
     renderAll();
