@@ -12,7 +12,7 @@
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     crossorigin=""
   >
-  <link rel="stylesheet" href="./styles.css?v=27">
+  <link rel="stylesheet" href="./styles.css?v=28">
 </head>
 <body>
   <div class="app-shell">
@@ -218,7 +218,7 @@
         </div>
         <button
           type="button"
-          class="btn-section-collapse"
+          class="btn-section-collapse section-toggle-btn"
           id="flightCollapseBtn"
           aria-expanded="true"
           aria-controls="flightCardBody"
@@ -357,12 +357,12 @@
                 <span class="count-pill" id="aiResultsMeta"></span>
                 <button
                   type="button"
-                  class="btn-ai-toggle"
+                  class="btn-ai-toggle section-toggle-btn"
                   id="aiResultsToggleBtn"
                   aria-expanded="true"
                   aria-controls="aiRecommendList"
                 >
-                  목록 접기 ▴
+                  목록 접기 ▲
                 </button>
               </div>
             </div>
@@ -484,7 +484,7 @@
         </div>
         <button
           type="button"
-          class="btn-section-collapse"
+          class="btn-section-collapse section-toggle-btn"
           id="domTransportCollapseBtn"
           aria-expanded="true"
           aria-controls="domTransportCardBody"
@@ -668,8 +668,8 @@
             </div>
             <div class="ai-results-controls">
               <span class="count-pill" id="domAiResultsMeta"></span>
-              <button type="button" class="btn-ai-toggle" id="domAiResultsToggleBtn" aria-expanded="true" aria-controls="domAiRecommendList">
-                목록 접기 ▴
+              <button type="button" class="btn-ai-toggle section-toggle-btn" id="domAiResultsToggleBtn" aria-expanded="true" aria-controls="domAiRecommendList">
+                목록 접기 ▲
               </button>
             </div>
           </div>
@@ -742,19 +742,23 @@
 
     <!-- AI 맞춤 렌트카 추천 & 비용 계산 (해외 접기/펼치기 + 국내 렌트카 모드 공용) -->
     <section class="card rental-car-card" id="rentalCarCard" aria-labelledby="rentalCarHeading">
-      <div class="card-header rental-car-header">
+      <div class="card-header">
+        <div class="card-header-main-col">
+          <div class="card-title-status-row">
+            <h2 id="rentalCarHeading" class="card-title">🚗 현지 렌트카 추천 &amp; 비용 계산 (선택)</h2>
+            <span class="count-pill flight-status-pill" id="rentalCarStatusPill">미선택</span>
+          </div>
+          <p class="card-subtitle" id="rentalCarSubtitle">출발·도착 공항 및 일정을 기준으로 차급별 렌트카와 예상 유류비를 추천합니다.</p>
+          <p class="collapsed-summary-line" id="rentalCollapsedSummary" hidden></p>
+        </div>
         <button
           type="button"
-          class="rental-collapse-btn"
+          class="btn-section-collapse section-toggle-btn"
           id="rentalCarToggleBtn"
           aria-expanded="false"
           aria-controls="rentalCarBody"
         >
-          <div class="rental-collapse-left">
-            <h2 id="rentalCarHeading" class="card-title">🚗 현지 렌트카 추천 &amp; 비용 계산 (선택)</h2>
-            <span class="count-pill flight-status-pill" id="rentalCarStatusPill">미선택</span>
-          </div>
-          <span class="ai-itinerary-chevron" id="rentalCarChevron">펼치기 ▾</span>
+          펼치기 ▼
         </button>
       </div>
 
@@ -891,7 +895,7 @@
           </label>
           <button
             type="button"
-            class="btn-section-collapse"
+            class="btn-section-collapse section-toggle-btn"
             id="hotelCollapseBtn"
             aria-expanded="true"
             aria-controls="hotelCardBody"
@@ -1052,12 +1056,12 @@
                 <span class="count-pill" id="hotelResultsMeta"></span>
                 <button
                   type="button"
-                  class="btn-ai-toggle"
+                  class="btn-ai-toggle section-toggle-btn"
                   id="hotelResultsToggleBtn"
                   aria-expanded="true"
                   aria-controls="hotelRecommendList"
                 >
-                  목록 접기 ▴
+                  목록 접기 ▲
                 </button>
               </div>
             </div>
@@ -1228,7 +1232,7 @@
               <strong>AI 맞춤 여행 일정 자동 생성</strong>
               <span class="ai-itinerary-subtag">실시간 영업 검증</span>
             </span>
-            <span class="ai-itinerary-chevron" id="aiItineraryChevron">펼치기 ▾</span>
+            <span class="ai-itinerary-chevron section-toggle-btn" id="aiItineraryChevron">펼치기 ▼</span>
           </button>
 
           <div class="ai-itinerary-body" id="aiItineraryBody" hidden>
@@ -1331,7 +1335,7 @@
               <strong>나노바나나 일정 시각화</strong>
               <span class="ai-itinerary-subtag">Nano Banana</span>
             </span>
-            <span class="ai-itinerary-chevron" id="visualPanelChevron">펼치기 ▾</span>
+            <span class="ai-itinerary-chevron section-toggle-btn" id="visualPanelChevron">펼치기 ▼</span>
           </button>
 
           <div class="ai-itinerary-body" id="visualPanelBody" hidden>
@@ -1498,7 +1502,7 @@
               </button>
               <button
                 type="button"
-                class="btn-section-collapse"
+                class="btn-section-collapse section-toggle-btn"
                 id="checklistCollapseBtn"
                 aria-expanded="true"
                 aria-controls="checklistCardBody"
@@ -1584,7 +1588,7 @@
                 aria-controls="exchangeRateBody"
               >
                 <span>💱 기준 환율 설정</span>
-                <span class="exchange-rate-chevron" id="exchangeRateToggleChevron">접기 ▴</span>
+                <span class="exchange-rate-chevron section-toggle-btn" id="exchangeRateToggleChevron">접기 ▲</span>
               </button>
               <button type="button" class="btn-ghost btn-xs" id="fetchExchangeRateBtn">🔄 최신 환율</button>
             </div>
@@ -2000,8 +2004,8 @@
   <div class="app-toast" id="appToast" hidden role="status" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="./holidays.js?v=27"></script>
-  <script src="./airports.js?v=27"></script>
-  <script src="./app.js?v=27"></script>
+  <script src="./holidays.js?v=28"></script>
+  <script src="./airports.js?v=28"></script>
+  <script src="./app.js?v=28"></script>
 </body>
 </html>

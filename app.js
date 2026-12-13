@@ -551,7 +551,8 @@
     rentalCarToggleBtn: document.getElementById("rentalCarToggleBtn"),
     rentalCarHeading: document.getElementById("rentalCarHeading"),
     rentalCarStatusPill: document.getElementById("rentalCarStatusPill"),
-    rentalCarChevron: document.getElementById("rentalCarChevron"),
+    rentalCarSubtitle: document.getElementById("rentalCarSubtitle"),
+    rentalCollapsedSummary: document.getElementById("rentalCollapsedSummary"),
     rentalCarBody: document.getElementById("rentalCarBody"),
     rentalPickupInput: document.getElementById("rentalPickupInput"),
     rentalCarClassSelect: document.getElementById("rentalCarClassSelect"),
@@ -2558,7 +2559,7 @@
     const isExpanded = Boolean(state.exchangeRatesExpanded);
     el.exchangeRateBody.hidden = !isExpanded;
     el.exchangeRateToggleBtn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
-    el.exchangeRateToggleChevron.textContent = isExpanded ? "접기 ▴" : "펼치기 ▾";
+    el.exchangeRateToggleChevron.textContent = isExpanded ? "접기 ▲" : "펼치기 ▼";
 
     if (document.activeElement !== el.rateJpyInput) el.rateJpyInput.value = String(rates.JPY);
     if (document.activeElement !== el.rateUsdInput) el.rateUsdInput.value = String(rates.USD);
@@ -3214,7 +3215,7 @@
     const isCollapsed = hotelCollapsedByKey[key];
     el.hotelRecommendList.hidden = isCollapsed;
     el.hotelResultsWrap.classList.toggle("is-collapsed", isCollapsed);
-    el.hotelResultsToggleBtn.textContent = isCollapsed ? "추천 목록 펼치기 ▾" : "목록 접기 ▴";
+    el.hotelResultsToggleBtn.textContent = isCollapsed ? "추천 목록 펼치기 ▼" : "목록 접기 ▲";
     el.hotelResultsToggleBtn.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
   }
 
@@ -4497,7 +4498,7 @@
     isAiResultsCollapsed = Boolean(collapsed);
     el.aiRecommendList.hidden = isAiResultsCollapsed;
     el.aiResultsWrap.classList.toggle("is-collapsed", isAiResultsCollapsed);
-    el.aiResultsToggleBtn.textContent = isAiResultsCollapsed ? "추천 목록 펼치기 ▾" : "목록 접기 ▴";
+    el.aiResultsToggleBtn.textContent = isAiResultsCollapsed ? "추천 목록 펼치기 ▼" : "목록 접기 ▲";
     el.aiResultsToggleBtn.setAttribute("aria-expanded", isAiResultsCollapsed ? "false" : "true");
   }
 
@@ -5715,7 +5716,7 @@
     const willOpen = el.aiItineraryBody.hidden;
     el.aiItineraryBody.hidden = !willOpen;
     el.aiItineraryToggleBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
-    el.aiItineraryChevron.textContent = willOpen ? "접기 ▴" : "펼치기 ▾";
+    el.aiItineraryChevron.textContent = willOpen ? "접기 ▲" : "펼치기 ▼";
   });
 
   el.aiItineraryCity.addEventListener("input", (e) => {
@@ -5942,7 +5943,7 @@
       // 생성 완료 후 패널을 깔끔하게 접어 일정이 바로 보이도록 처리
       el.aiItineraryBody.hidden = true;
       el.aiItineraryToggleBtn.setAttribute("aria-expanded", "false");
-      el.aiItineraryChevron.textContent = "펼치기 ▾";
+      el.aiItineraryChevron.textContent = "펼치기 ▼";
     } catch (err) {
       const msg =
         err && err.message === "Failed to fetch"
@@ -6149,7 +6150,7 @@
     isDomAiResultsCollapsed = Boolean(collapsed);
     el.domAiRecommendList.hidden = isDomAiResultsCollapsed;
     el.domAiResultsWrap.classList.toggle("is-collapsed", isDomAiResultsCollapsed);
-    el.domAiResultsToggleBtn.textContent = isDomAiResultsCollapsed ? "추천 목록 펼치기 ▾" : "목록 접기 ▴";
+    el.domAiResultsToggleBtn.textContent = isDomAiResultsCollapsed ? "추천 목록 펼치기 ▼" : "목록 접기 ▲";
     el.domAiResultsToggleBtn.setAttribute("aria-expanded", isDomAiResultsCollapsed ? "false" : "true");
   }
   el.domAiResultsToggleBtn.addEventListener("click", () => setDomAiResultsCollapsed(!isDomAiResultsCollapsed));
@@ -6887,7 +6888,7 @@
     const willOpen = el.visualPanelBody.hidden;
     el.visualPanelBody.hidden = !willOpen;
     el.visualPanelToggleBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
-    el.visualPanelChevron.textContent = willOpen ? "접기 ▴" : "펼치기 ▾";
+    el.visualPanelChevron.textContent = willOpen ? "접기 ▲" : "펼치기 ▼";
   });
 
   el.visualStyleBtns.forEach((btn) => {
@@ -8019,11 +8020,29 @@
     const rental = state.rentalCar || defaultRentalCarState();
     const isExpanded = isDomestic ? true : Boolean(rental.expanded);
     el.rentalCarBody.hidden = !isExpanded;
+    el.rentalCarToggleBtn.hidden = isDomestic;
     el.rentalCarToggleBtn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
-    el.rentalCarChevron.textContent = isExpanded ? "접기 ▴" : "펼치기 ▾";
+    el.rentalCarToggleBtn.textContent = isExpanded ? "접기 ▲" : "펼치기 ▼";
     el.rentalCarHeading.textContent = isDomestic
       ? "🔑 국내 맞춤 렌트카 추천 & 비용 계산"
       : "🚗 현지 렌트카 추천 & 비용 계산 (선택)";
+
+    if (el.rentalCarSubtitle) {
+      el.rentalCarSubtitle.hidden = !isExpanded;
+    }
+    if (el.rentalCollapsedSummary) {
+      el.rentalCollapsedSummary.hidden = isExpanded;
+      if (!isExpanded) {
+        if (rental.confirmed) {
+          const price = Number(rental.confirmed.estimatedTotalKRW) || 0;
+          const fuel = Number(rental.confirmed.estimatedFuelKRW) || 0;
+          const fuelPart = fuel > 0 ? ` + 유류비 약 ${formatCurrency(fuel)}` : "";
+          el.rentalCollapsedSummary.textContent = `${rental.confirmed.carModelExample || "렌트카"} · ${rental.confirmed.rentalDays || 1}일 (${formatCurrency(price)}${fuelPart})`;
+        } else {
+          el.rentalCollapsedSummary.textContent = "렌트카 미선택 · 펼치기 ▼를 눌러 추천받으세요";
+        }
+      }
+    }
 
     el.rentalCarStatusPill.textContent = rental.confirmed ? "확정 완료" : "미선택";
     el.rentalCarStatusPill.classList.toggle("is-confirmed", Boolean(rental.confirmed));

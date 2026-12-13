@@ -2160,9 +2160,6 @@ button {
 }
 
 .ai-itinerary-chevron {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--primary);
   white-space: nowrap;
 }
 
@@ -3689,9 +3686,7 @@ button {
 }
 
 .exchange-rate-chevron {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--primary);
+  white-space: nowrap;
 }
 
 .exchange-rate-body {
@@ -4113,31 +4108,7 @@ button {
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 
-.rental-car-header {
-  margin-bottom: 0;
-}
-
-.rental-collapse-btn {
-  width: 100%;
-  border: none;
-  background: transparent;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  text-align: left;
-}
-
-.rental-collapse-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
 .rental-car-body {
-  margin-top: 16px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -4456,21 +4427,29 @@ button {
   line-height: 1.4;
 }
 
-.btn-section-collapse {
+.btn-section-collapse,
+.section-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 30px;
-  padding: 0 11px;
-  border: 1px solid var(--border);
+  padding: 0 12px;
+  border: 1px solid #e2e8f0;
   border-radius: 999px;
-  background: var(--surface-subtle);
+  background: #f1f5f9;
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 700;
+  line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
   transition: background-color var(--transition), border-color var(--transition), color var(--transition);
 }
 
-.btn-section-collapse:hover {
+.btn-section-collapse:hover,
+.section-toggle-btn:hover,
+.ai-itinerary-header-btn:hover .section-toggle-btn,
+.exchange-rate-toggle-btn:hover .section-toggle-btn {
   background: var(--primary-soft);
   border-color: var(--primary);
   color: var(--primary-hover);
@@ -4663,23 +4642,14 @@ button {
     min-width: 0;
   }
 
-  .card-header > .btn-section-collapse {
+  .card-header > .btn-section-collapse,
+  .card-header > .section-toggle-btn {
     margin-left: auto;
   }
 
-  .rental-collapse-btn {
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 8px;
-  }
-
-  .rental-collapse-left {
-    flex: 1 1 100%;
-    min-width: 0;
-  }
-
-  .rental-collapse-btn .ai-itinerary-chevron {
-    margin-left: auto;
+  .section-toggle-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .hotel-header-right {
