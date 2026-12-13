@@ -12,41 +12,45 @@
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     crossorigin=""
   >
-  <link rel="stylesheet" href="./styles.css?v=28">
+  <link rel="stylesheet" href="./styles.css?v=30">
 </head>
 <body>
   <div class="app-shell">
-    <!-- 상단 헤더 -->
+    <!-- 상단 헤더 (1단 타이틀·상태 바 + 2단 실행 버튼 바) -->
     <header class="top-bar">
-      <div class="brand">
-        <span class="brand-icon" aria-hidden="true">✈</span>
-        <span class="brand-name">여행 플래너</span>
+      <div class="top-bar-primary-row">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true">✈</span>
+          <span class="brand-name">여행 플래너</span>
+        </div>
+        <div class="top-bar-status-group">
+          <div class="save-status" id="saveStatus" role="status" aria-live="polite">
+            <span class="save-dot" aria-hidden="true"></span>
+            <span id="saveStatusText">자동 저장됨</span>
+          </div>
+          <span class="cloud-sync-status" id="cloudSyncStatus" role="status" aria-live="polite">☁️ 동기화 확인 중...</span>
+          <button type="button" class="btn-ghost btn-sm btn-room-status" id="openRoomModalBtn" title="동기화 방(Room ID) 및 비밀번호 설정">
+            🔑 방: <span id="currentRoomLabel">default</span>
+          </button>
+        </div>
       </div>
-      <div class="top-bar-actions">
-        <button type="button" class="btn-ghost btn-sm" id="exportMobileHtmlBtn" title="오프라인에서도 볼 수 있는 단일 모바일 HTML 파일로 저장">
-          📱 모바일 일정표 HTML 저장
-        </button>
-        <button type="button" class="btn-ghost btn-sm" id="copyKakaoSummaryBtn" title="카카오톡 공유용 일정·경비 요약 복사">
-          💬 카톡 요약 복사
-        </button>
-        <button type="button" class="btn-ghost btn-sm" id="openArchiveBtn">
-          📂 내 여행 보관함 (<span id="archiveCountBadge">0</span>개)
-        </button>
-        <button type="button" class="btn-primary btn-sm" id="saveTripToArchiveBtn">
+      <div class="top-bar-action-row" role="toolbar" aria-label="여행 플래너 실행 도구">
+        <button type="button" class="btn-primary top-action-btn" id="saveTripToArchiveBtn">
           💾 현재 일정 저장
         </button>
-        <div class="save-status" id="saveStatus" role="status" aria-live="polite">
-          <span class="save-dot" aria-hidden="true"></span>
-          <span id="saveStatusText">자동 저장됨</span>
-        </div>
-        <span class="cloud-sync-status" id="cloudSyncStatus" role="status" aria-live="polite">☁️ 동기화 확인 중...</span>
-        <button type="button" class="btn-ghost btn-sm btn-room-status" id="openRoomModalBtn" title="동기화 방(Room ID) 및 비밀번호 설정">
-          🔑 방: <span id="currentRoomLabel">default</span>
-        </button>
-        <button type="button" class="btn-ghost btn-sm" id="cloudPullBtn" title="클라우드에 저장된 최신 일정 불러오기">
+        <button type="button" class="btn-ghost top-action-btn" id="cloudPullBtn" title="클라우드에 저장된 최신 일정 불러오기">
           🔄 클라우드 최신 불러오기
         </button>
-        <button type="button" class="btn-ghost btn-sm" id="resetDataBtn" title="모든 여행 데이터 초기화">
+        <button type="button" class="btn-ghost top-action-btn" id="openArchiveBtn">
+          📂 내 여행 보관함 (<span id="archiveCountBadge">0</span>개)
+        </button>
+        <button type="button" class="btn-ghost top-action-btn" id="exportMobileHtmlBtn" title="오프라인에서도 볼 수 있는 단일 모바일 HTML 파일로 저장">
+          📱 모바일 일정표 HTML 저장
+        </button>
+        <button type="button" class="btn-ghost top-action-btn" id="copyKakaoSummaryBtn" title="카카오톡 공유용 일정·경비 요약 복사">
+          💬 카톡 요약 복사
+        </button>
+        <button type="button" class="btn-ghost top-action-btn" id="resetDataBtn" title="모든 여행 데이터 초기화">
           초기화
         </button>
       </div>
@@ -144,15 +148,6 @@
             출발일과 도착일을 선택해 주세요
           </div>
 
-          <div class="field-group field-adults">
-            <span class="field-label" id="adultsLabel">여행 인원 (성인)</span>
-            <div class="adults-stepper" role="group" aria-labelledby="adultsLabel">
-              <button type="button" class="stepper-btn" id="adultsDecreaseBtn" aria-label="성인 인원 감소">−</button>
-              <span class="stepper-value" id="adultsValue" aria-live="polite">1명</span>
-              <button type="button" class="stepper-btn" id="adultsIncreaseBtn" aria-label="성인 인원 증가">+</button>
-            </div>
-          </div>
-
           <!-- 대한민국 공휴일 표시 커스텀 달력 팝업 -->
           <div
             class="kr-calendar-popover"
@@ -191,16 +186,26 @@
         </div>
       </div>
 
-      <!-- 귀국 다음 날 출근 고려 토글 -->
-      <div class="workday-bar" id="workdayBar">
-        <label class="workday-toggle-label" for="nextDayWorkdayToggle">
-          <input type="checkbox" id="nextDayWorkdayToggle" class="workday-checkbox">
-          <span class="workday-switch" aria-hidden="true"></span>
-          <span class="workday-label-text">다음 날 출근 <small>(심야·새벽 귀국 제외)</small></span>
-        </label>
-        <span class="workday-status-badge" id="workdayStatusBadge" aria-live="polite">
-          도착일을 선택하면 다음 날 출근 여부를 자동 판별합니다
-        </span>
+      <!-- 2행: 여행 인원 (성인) + 귀국 다음 날 출근 고려 토글 -->
+      <div class="trip-info-secondary-row" id="workdayBar">
+        <div class="field-adults-inline">
+          <span class="field-label" id="adultsLabel">여행 인원 (성인)</span>
+          <div class="adults-stepper" role="group" aria-labelledby="adultsLabel">
+            <button type="button" class="stepper-btn" id="adultsDecreaseBtn" aria-label="성인 인원 감소">−</button>
+            <span class="stepper-value" id="adultsValue" aria-live="polite">1명</span>
+            <button type="button" class="stepper-btn" id="adultsIncreaseBtn" aria-label="성인 인원 증가">+</button>
+          </div>
+        </div>
+        <div class="workday-inline-group">
+          <label class="workday-toggle-label" for="nextDayWorkdayToggle">
+            <input type="checkbox" id="nextDayWorkdayToggle" class="workday-checkbox">
+            <span class="workday-switch" aria-hidden="true"></span>
+            <span class="workday-label-text">다음 날 출근 <small>(심야·새벽 귀국 제외)</small></span>
+          </label>
+          <span class="workday-status-badge" id="workdayStatusBadge" aria-live="polite">
+            도착일을 선택하면 다음 날 출근 여부를 자동 판별합니다
+          </span>
+        </div>
       </div>
       <p class="field-hint error-hint" id="dateErrorHint" hidden></p>
     </section>
@@ -2004,8 +2009,8 @@
   <div class="app-toast" id="appToast" hidden role="status" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="./holidays.js?v=28"></script>
-  <script src="./airports.js?v=28"></script>
-  <script src="./app.js?v=28"></script>
+  <script src="./holidays.js?v=30"></script>
+  <script src="./airports.js?v=30"></script>
+  <script src="./app.js?v=30"></script>
 </body>
 </html>

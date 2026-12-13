@@ -78,13 +78,47 @@ body {
   gap: 24px;
 }
 
-/* 상단 바 */
+/* 상단 바 (1단 타이틀·상태 바 + 2단 실행 버튼 바) */
 .top-bar {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.top-bar-primary-row {
+  display: flex;
   justify-content: space-between;
-  gap: 12px 16px;
+  align-items: center;
   flex-wrap: wrap;
+  gap: 12px;
+  width: 100%;
+}
+
+.top-bar-status-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.top-bar-action-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.top-bar-action-row .top-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px;
+  font-size: 13px;
+  white-space: nowrap;
+  word-break: keep-all;
 }
 
 .brand {
@@ -111,13 +145,6 @@ body {
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--text);
-}
-
-.top-bar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px 10px;
-  flex-wrap: wrap;
 }
 
 /* 해외여행 / 국내여행 모드 전환 배너 + 편집 중 표시 */
@@ -391,11 +418,11 @@ body {
 }
 
 .input-title {
-  height: 48px;
-  padding: 0 16px;
-  font-size: 18px;
+  height: 42px;
+  padding: 0 14px;
+  font-size: 15px;
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 
 .input-base::placeholder,
@@ -493,24 +520,26 @@ button {
   color: var(--text);
 }
 
-/* 여행 기본 정보 카드 */
+/* 여행 기본 정보 카드 (2행 균형 그리드) */
 .trip-info-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
-  gap: 18px 24px;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.5fr);
+  gap: 16px;
   align-items: end;
 }
 
 .trip-dates-wrap {
   position: relative;
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px 10px;
+  flex-wrap: nowrap;
+  gap: 8px;
   align-items: flex-end;
+  min-width: 0;
 }
 
-.trip-dates-wrap > .field-group:not(.field-adults) {
-  flex: 1 1 152px;
+.trip-dates-wrap > .field-group {
+  flex: 1 1 0;
+  min-width: 112px;
 }
 
 .date-picker-field {
@@ -766,9 +795,9 @@ button {
   gap: 6px;
 }
 
-/* 귀국 다음 날 출근 고려 토글 바 */
-.workday-bar {
-  margin-top: 16px;
+/* 2행: 성인 인원 + 귀국 다음 날 출근 고려 바 */
+.trip-info-secondary-row {
+  margin-top: 14px;
   padding: 12px 15px;
   border-radius: var(--radius-md);
   background: var(--surface-subtle);
@@ -777,6 +806,24 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
+}
+
+.field-adults-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
+
+.field-adults-inline .field-label {
+  white-space: nowrap;
+}
+
+.workday-inline-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
@@ -4569,30 +4616,34 @@ button {
     border-radius: 16px;
   }
 
-  /* 상단 메인 헤더 & 해외/국내 전환 바 */
+  /* 상단 메인 헤더 & 2단 실행 버튼 바 */
   .top-bar {
-    flex-direction: column;
-    align-items: stretch;
     gap: 10px;
   }
 
-  .top-bar-actions {
+  .top-bar-primary-row {
+    gap: 8px;
+  }
+
+  .top-bar-status-group {
     width: 100%;
-    display: flex;
-    flex-wrap: wrap;
+    justify-content: flex-start;
     gap: 6px;
   }
 
-  .top-bar-actions > .btn-sm,
-  .top-bar-actions > .btn-ghost,
-  .top-bar-actions > .btn-primary {
-    flex: 1 1 auto;
-    min-height: 36px;
-    padding: 6px 10px;
-    justify-content: center;
-    text-align: center;
-    white-space: nowrap;
-    word-break: keep-all;
+  .top-bar-action-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .top-action-btn {
+    width: 100%;
+    height: 38px;
+    padding: 0 8px;
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .brand-name {
@@ -4600,10 +4651,13 @@ button {
   }
 
   .save-status,
-  .cloud-sync-status {
+  .cloud-sync-status,
+  .btn-room-status {
     padding: 5px 10px;
     font-size: 12px;
     flex: 0 0 auto;
+    height: auto;
+    min-height: 30px;
   }
 
   .mode-and-editing-bar {
@@ -4686,20 +4740,17 @@ button {
     gap: 10px 8px;
   }
 
+  .trip-dates-wrap > .field-group {
+    min-width: 0;
+  }
+
   .date-trigger-text {
     font-size: 13px;
   }
 
   .duration-badge {
     grid-column: 1 / -1;
-    height: 36px;
-  }
-
-  .field-adults {
-    grid-column: 1 / -1;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
+    height: 38px;
   }
 
   .kr-calendar-popover {
@@ -4714,10 +4765,23 @@ button {
     z-index: 120;
   }
 
-  .workday-bar {
+  .trip-info-secondary-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .field-adults-inline {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .workday-inline-group {
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
+    width: 100%;
   }
 
   .airport-row {
