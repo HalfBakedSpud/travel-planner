@@ -37,16 +37,22 @@
 }
 
 html {
+  max-width: 100%;
+  overflow-x: hidden;
   -webkit-text-size-adjust: 100%;
 }
 
 body {
   margin: 0;
+  max-width: 100%;
+  overflow-x: hidden;
   background-color: var(--bg);
   color: var(--text);
   font-family: "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 15px;
   line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: break-word;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -204,14 +210,26 @@ body {
   box-shadow: var(--shadow-card);
   padding: 26px;
   min-width: 0;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
-.card-header {
+.card-header,
+.section-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
   margin-bottom: 18px;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.card-header > div:first-child,
+.card-header > .card-header-main-col,
+.card-header > .card-title-status-row {
+  min-width: 0;
 }
 
 .card-title {
@@ -220,12 +238,16 @@ body {
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--text);
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .card-subtitle {
   margin: 4px 0 0;
   font-size: 13.5px;
   color: var(--text-muted);
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .count-pill {
@@ -2591,6 +2613,7 @@ button {
 .archive-filter-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 0 24px 12px;
   border-bottom: 1px solid var(--border);
@@ -2605,6 +2628,7 @@ button {
   color: var(--text-secondary);
   font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
   transition: background-color var(--transition), color var(--transition), border-color var(--transition);
 }
 
@@ -3411,6 +3435,8 @@ button {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .modal-header {
@@ -4458,15 +4484,39 @@ button {
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 768px) {
   .app-shell {
     padding: 18px 14px 48px;
     gap: 18px;
   }
 
   .card {
-    padding: 20px 16px;
+    padding: 18px 14px;
     border-radius: 16px;
+  }
+
+  /* 상단 메인 헤더 & 해외/국내 전환 바 */
+  .top-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .top-bar-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .top-bar-actions > .btn-sm,
+  .top-bar-actions > .btn-ghost,
+  .top-bar-actions > .btn-primary {
+    flex: 1 1 auto;
+    min-height: 36px;
+    padding: 6px 10px;
+    justify-content: center;
+    text-align: center;
   }
 
   .brand-name {
@@ -4476,6 +4526,90 @@ button {
   .save-status {
     padding: 5px 10px;
     font-size: 12px;
+    flex: 0 0 auto;
+  }
+
+  .mode-and-editing-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .trip-mode-banner {
+    width: 100%;
+  }
+
+  .trip-mode-btn {
+    flex: 1;
+    text-align: center;
+  }
+
+  .editing-trip-banner {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    border-radius: 12px;
+  }
+
+  /* 모든 섹션 카드 헤더 모바일 줄바꿈 (한글 세로 쪼개짐 방지) */
+  .card-header,
+  .section-header {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .card-header > .card-header-main-col,
+  .card-header > div:first-child,
+  .card-header > .card-title-status-row {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .card-header > .btn-section-collapse {
+    margin-left: auto;
+  }
+
+  .rental-collapse-btn {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .rental-collapse-left {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .rental-collapse-btn .ai-itinerary-chevron {
+    margin-left: auto;
+  }
+
+  .hotel-header-right {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .hotel-header-right .btn-section-collapse {
+    margin-left: auto;
+  }
+
+  .itinerary-header-actions,
+  .checklist-header-actions {
+    width: 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .checklist-header-actions .btn-section-collapse {
+    margin-left: auto;
+  }
+
+  /* 여행 기본 정보 & 예약 조회 입력 영역 1열 전환 */
+  .trip-info-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
   }
 
   .trip-dates-wrap {
@@ -4527,12 +4661,28 @@ button {
     display: none;
   }
 
-  .flight-search-actions {
+  .flight-search-actions,
+  .dom-external-actions,
+  .flight-confirm-grid,
+  .hotel-confirm-grid,
+  .ai-itinerary-grid,
+  .hotel-common-grid,
+  .hotel-common-single,
+  .rental-form-grid,
+  .rental-recommend-list,
+  .main-grid {
     grid-template-columns: 1fr;
   }
 
-  .flight-confirm-grid {
-    grid-template-columns: 1fr;
+  .rental-external-links {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .rental-external-links .btn-google-flight-link {
+    width: 100%;
+    justify-content: center;
+    height: 40px;
   }
 
   .flight-confirm-buttons {
@@ -4544,13 +4694,16 @@ button {
     flex: 1;
   }
 
-  .confirmed-flight-box {
+  .confirmed-flight-box,
+  .confirmed-hotel-box,
+  .confirmed-rental-box {
     flex-direction: column;
     align-items: stretch;
     padding: 16px;
   }
 
   .confirmed-flight-side {
+    width: 100%;
     align-items: flex-start;
     border-top: 1px solid rgba(31, 111, 120, 0.14);
     padding-top: 12px;
@@ -4576,11 +4729,6 @@ button {
 
   .screenshot-thumb-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .hotel-common-grid,
-  .hotel-common-single {
-    grid-template-columns: 1fr;
   }
 
   .hotel-location-row {
@@ -4611,20 +4759,8 @@ button {
     justify-content: center;
   }
 
-  .trip-mode-banner {
-    width: 100%;
-  }
-
-  .trip-mode-btn {
-    flex: 1;
-  }
-
   .dom-transport-tabs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .dom-external-actions {
-    grid-template-columns: 1fr;
   }
 
   .course-map-canvas {
@@ -4634,11 +4770,6 @@ button {
   .course-map-links-header {
     flex-direction: column;
     align-items: stretch;
-  }
-
-  .hotel-header-right {
-    width: 100%;
-    justify-content: space-between;
   }
 
   .ai-flight-price-wrap {
@@ -4722,9 +4853,30 @@ button {
     grid-template-columns: 1fr;
   }
 
+  .archive-filter-bar {
+    padding: 0 18px 12px;
+  }
+
+  .archive-filter-btn {
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
   .archive-backup-actions {
     margin-left: 0;
     width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .archive-backup-actions > button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .archive-modal-body {
+    padding: 14px 18px 18px;
   }
 
   .expense-submit-btn {
@@ -4733,5 +4885,36 @@ button {
 
   .expense-summary-total {
     font-size: 20px;
+  }
+
+  /* 모달 및 터치 영역 보정 */
+  .modal-backdrop {
+    padding: 12px;
+  }
+
+  .modal-panel,
+  .modal-panel.modal-panel-lg,
+  .modal-panel.modal-panel-xl,
+  .app-lock-panel {
+    width: calc(100% - 24px);
+    max-width: calc(100% - 24px);
+    max-height: calc(100vh - 24px);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .modal-header {
+    padding: 16px 18px 10px;
+    gap: 10px;
+  }
+
+  .modal-body {
+    padding: 8px 18px 16px;
+    overflow-y: auto;
+  }
+
+  .modal-footer {
+    padding: 12px 18px 16px;
+    flex-wrap: wrap;
   }
 }
