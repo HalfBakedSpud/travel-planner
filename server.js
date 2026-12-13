@@ -13,7 +13,8 @@ const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
 const NANO_BANANA_MODELS = ["gemini-3.1-flash-image-preview", "gemini-2.5-flash-image"];
 const GENERATED_VISUALS_DIR = path.join(__dirname, "generated-visuals");
 
-const supabaseUrl = String(process.env.SUPABASE_URL || "").trim();
+const rawSupabaseUrl = String(process.env.SUPABASE_URL || "").trim();
+const supabaseUrl = rawSupabaseUrl.replace(/\/rest\/v1\/?$/i, "").replace(/\/+$/, "");
 const supabaseKey = String(
   process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || ""
 ).trim();
@@ -23,6 +24,24 @@ const supabase =
         auth: { persistSession: false, autoRefreshToken: false },
       })
     : null;
+
+function formatSupabaseErrorDetail(err, fallbackMsg) {
+  if (!err) return fallbackMsg;
+  const parts = [];
+  if (err.message) parts.push(String(err.message));
+  if (err.details && !String(err.message || "").includes(String(err.details))) {
+    parts.push(String(err.details));
+  }
+  if (err.hint) parts.push(`힌트: ${err.hint}`);
+  return parts.length > 0 ? parts.join(" · ") : fallbackMsg;
+}
+
+function getSupabaseNotConfiguredMessage() {
+  const missing = [];
+  if (!supabaseUrl) missing.push("SUPABASE_URL");
+  if (!supabaseKey) missing.push("SUPABASE_SECRET_KEY");
+  return `Supabase 환경변수(${missing.join(", ") || "설정"})가 비어 있어 로컬 저장 모드로 동작 중입니다.`;
+}
 
 fs.mkdirSync(GENERATED_VISUALS_DIR, { recursive: true });
 
@@ -105,6 +124,7 @@ app.use("/api", (req, res, next) => {
     ok: false,
     authRequired: true,
     error: "접속 비밀번호 인증이 필요합니다.",
+    message: "접속 비밀번호 인증이 필요합니다.",
   });
 });
 
@@ -3647,12 +3667,14 @@ function stripRoomPasswordHash(payload) {
 
 app.get("/api/cloud-sync", async (req, res) => {
   if (!supabase) {
+    const msg = getSupabaseNotConfiguredMessage();
     return res.json({
       ok: false,
       configured: false,
       payload: null,
       updated_at: null,
-      error: "Supabase 환경변수가 설정되지 않아 로컬 저장 모드로 동작 중입니다.",
+      error: msg,
+      message: msg,
     });
   }
   try {
@@ -3702,32 +3724,38 @@ app.get("/api/cloud-sync", async (req, res) => {
       hasPassword: Boolean(storedHash),
     });
   } catch (err) {
-    console.error("[GET /api/cloud-sync] Error:", err.message || err);
+    const detailMsg = formatSupabaseErrorDetail(err, "클라우드 동기화 데이터를 불러오지 못했습니다.");
+    console.error("[GET /api/cloud-sync] Error:", detailMsg);
     return res.status(500).json({
       ok: false,
       configured: true,
-      error: err.message || "클라우드 동기화 데이터를 불러오지 못했습니다.",
+      error: detailMsg,
+      message: detailMsg,
     });
   }
 });
 
 app.post("/api/cloud-sync", async (req, res) => {
   if (!supabase) {
+    const msg = getSupabaseNotConfiguredMessage();
     return res.json({
       ok: false,
       configured: false,
       updated_at: null,
-      error: "Supabase 환경변수가 설정되지 않아 로컬 저장 모드로 동작 중입니다.",
+      error: msg,
+      message: msg,
     });
   }
   try {
     const roomId = sanitizeRoomId(req.body?.roomId);
     const payload = req.body?.payload;
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      const msg = "동기화할 payload 데이터가 올바르지 않습니다.";
       return res.status(400).json({
         ok: false,
         configured: true,
-        error: "동기화할 payload 데이터가 올바르지 않습니다.",
+        error: msg,
+        message: msg,
       });
     }
 
@@ -3794,11 +3822,13 @@ app.post("/api/cloud-sync", async (req, res) => {
       hasPassword: Boolean(nextHash),
     });
   } catch (err) {
-    console.error("[POST /api/cloud-sync] Error:", err.message || err);
+    const detailMsg = formatSupabaseErrorDetail(err, "클라우드 동기화 저장 중 오류가 발생했습니다.");
+    console.error("[POST /api/cloud-sync] Error:", detailMsg);
     return res.status(500).json({
       ok: false,
       configured: true,
-      error: err.message || "클라우드 동기화 저장 중 오류가 발생했습니다.",
+      error: detailMsg,
+      message: detailMsg,
     });
   }
 });

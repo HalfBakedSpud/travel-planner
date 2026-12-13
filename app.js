@@ -765,6 +765,18 @@
     if (el.appLockPasswordInput) el.appLockPasswordInput.value = "";
   }
 
+  function buildApiAuthHeaders(extraHeaders = {}) {
+    const headers = { ...extraHeaders };
+    const token = getStoredAuthToken();
+    if (token) {
+      if (!headers["x-app-auth-token"]) headers["x-app-auth-token"] = token;
+      if (!headers.Authorization && !headers.authorization) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    }
+    return headers;
+  }
+
   const nativeFetch = typeof window.fetch === "function" ? window.fetch.bind(window) : null;
   if (nativeFetch) {
     window.fetch = async (input, init = {}) => {
@@ -775,12 +787,15 @@
       }
       const token = getStoredAuthToken();
       const headers = new Headers(init.headers || (typeof input === "object" && input.headers) || undefined);
-      if (token && !headers.has("x-app-auth-token")) {
-        headers.set("x-app-auth-token", token);
+      if (token) {
+        if (!headers.has("x-app-auth-token")) headers.set("x-app-auth-token", token);
+        if (!headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
       }
       const response = await nativeFetch(input, { ...init, headers });
       if (response.status === 401 && !urlStr.includes("/api/verify-password")) {
+        initialCloudSyncDone = false;
         setStoredAuthToken("");
+        setCloudSyncStatus("locked", "🔒 인증 필요", "사이트 비밀번호 인증이 필요합니다.");
         openAppLockModal("비밀번호 인증이 필요합니다. 입장 비밀번호를 입력해 주세요.");
       }
       return response;
@@ -862,7 +877,7 @@
     }
   }
 
-  function setCloudSyncStatus(statusType, text) {
+  function setCloudSyncStatus(statusType, text, detailTitle = "") {
     if (!el.cloudSyncStatus) return;
     el.cloudSyncStatus.classList.remove("is-synced", "is-syncing", "is-offline", "is-locked");
     if (statusType === "synced") el.cloudSyncStatus.classList.add("is-synced");
@@ -870,6 +885,11 @@
     else if (statusType === "offline") el.cloudSyncStatus.classList.add("is-offline");
     else if (statusType === "locked") el.cloudSyncStatus.classList.add("is-locked");
     el.cloudSyncStatus.textContent = text;
+    if (detailTitle) {
+      el.cloudSyncStatus.title = detailTitle;
+    } else {
+      el.cloudSyncStatus.removeAttribute("title");
+    }
   }
 
   function isCurrentBrowserEmpty() {
@@ -1005,28 +1025,30 @@
     setCloudSyncStatus("syncing", "☁️ 동기화 중...");
     try {
       const res = await fetch(`/api/cloud-sync?roomId=${encodeURIComponent(roomId)}`, {
-        headers: {
+        headers: buildApiAuthHeaders({
           "x-room-password": roomPw,
-        },
+        }),
       });
       if (res.status === 401) {
-        setCloudSyncStatus("offline", "🔒 인증 필요");
+        initialCloudSyncDone = false;
+        setCloudSyncStatus("locked", "🔒 인증 필요", "사이트 비밀번호 인증이 필요합니다.");
         return;
       }
       const data = await res.json();
       if (res.status === 403 || data.code === "ROOM_AUTH_FAILED") {
-        setCloudSyncStatus("locked", "🔒 방 잠금 오류");
+        setCloudSyncStatus("locked", "🔒 방 잠금 오류", data.message || "방 비밀번호가 일치하지 않습니다.");
         if (manual) {
           openRoomSyncModal("방 비밀번호가 필요하거나 일치하지 않습니다.");
         }
         return;
       }
       if (!res.ok) {
-        throw new Error(data.error || "클라우드 동기화 조회 실패");
+        throw new Error(data.message || data.error || "클라우드 동기화 조회 실패");
       }
       if (!data.configured) {
-        setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
-        if (manual) showToast("Supabase가 아직 설정되지 않아 로컬 저장 모드로 동작 중입니다.");
+        const msg = data.message || data.error || "Supabase가 설정되어 있지 않습니다.";
+        setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장", msg);
+        if (manual) showToast(msg);
         return;
       }
 
@@ -1051,9 +1073,10 @@
 
       setCloudSyncStatus("synced", "☁️ 클라우드 동기화됨");
       if (manual) showToast("이미 최신 상태입니다.");
-    } catch {
-      setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
-      if (manual) showToast("클라우드 연결에 실패했습니다. 로컬 데이터를 유지합니다.");
+    } catch (err) {
+      const reason = err?.message || "클라우드 서버에 연결할 수 없습니다.";
+      setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장", reason);
+      if (manual) showToast(`클라우드 연결 실패: ${reason}`);
     } finally {
       if (manual && el.cloudPullBtn) {
         el.cloudPullBtn.disabled = false;
@@ -1067,35 +1090,37 @@
     const roomPw = targetPassword !== null ? targetPassword : getSyncRoomPassword();
     setCloudSyncStatus("syncing", "☁️ 동기화 중...");
     try {
-      const headers = {
+      const baseHeaders = {
         "Content-Type": "application/json",
         "x-room-password": roomPw,
       };
       if (newPassword !== undefined) {
-        headers["x-new-room-password"] = String(newPassword || "");
+        baseHeaders["x-new-room-password"] = String(newPassword || "");
       }
       const res = await fetch("/api/cloud-sync", {
         method: "POST",
-        headers,
+        headers: buildApiAuthHeaders(baseHeaders),
         body: JSON.stringify({
           roomId,
           payload: buildCloudStoragePayload(),
         }),
       });
       if (res.status === 401) {
-        setCloudSyncStatus("offline", "🔒 인증 필요");
+        initialCloudSyncDone = false;
+        setCloudSyncStatus("locked", "🔒 인증 필요", "사이트 비밀번호 인증이 필요합니다.");
         return { ok: false, status: 401 };
       }
       const data = await res.json();
       if (res.status === 403 || data.code === "ROOM_AUTH_FAILED") {
-        setCloudSyncStatus("locked", "🔒 방 잠금 오류");
+        setCloudSyncStatus("locked", "🔒 방 잠금 오류", data.message || "방 비밀번호가 일치하지 않습니다.");
         return { ok: false, status: 403, data };
       }
       if (!res.ok) {
-        throw new Error(data.error || "클라우드 업로드 실패");
+        throw new Error(data.message || data.error || "클라우드 업로드 실패");
       }
       if (!data.ok || !data.configured) {
-        setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
+        const msg = data.message || data.error || "로컬 모드로 동작 중입니다.";
+        setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장", msg);
         return { ok: false, data };
       }
       if (data.updated_at) {
@@ -1104,9 +1129,10 @@
       hasLocalEditSinceLoad = false;
       setCloudSyncStatus("synced", "☁️ 클라우드 동기화됨");
       return { ok: true, data };
-    } catch {
-      setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장");
-      return { ok: false };
+    } catch (err) {
+      const reason = err?.message || "클라우드 서버에 연결할 수 없습니다.";
+      setCloudSyncStatus("offline", "⚠️ 오프라인/로컬 저장", reason);
+      return { ok: false, error: reason };
     }
   }
 
@@ -1129,12 +1155,15 @@
       return;
     }
     try {
-      const res = await fetch("/api/auth-status");
+      const res = await fetch("/api/auth-status", {
+        headers: buildApiAuthHeaders(),
+      });
       if (!res.ok) return;
       const data = await res.json();
       if (data.lockEnabled && !data.authenticated) {
+        initialCloudSyncDone = false;
         setStoredAuthToken("");
-        setCloudSyncStatus("offline", "🔒 인증 대기");
+        setCloudSyncStatus("locked", "🔒 인증 대기", "사이트 비밀번호 입력 대기 중");
         openAppLockModal();
       } else {
         closeAppLockModal();
@@ -8799,16 +8828,21 @@
 
       try {
         const res = await fetch(`/api/cloud-sync?roomId=${encodeURIComponent(targetRoomId)}`, {
-          headers: {
+          headers: buildApiAuthHeaders({
             "x-room-password": targetPassword,
-          },
+          }),
         });
         const data = await res.json();
+
+        if (res.status === 401) {
+          showHint(el.roomModalHint, data.message || data.error || "먼저 사이트 접속 비밀번호 인증이 필요합니다.");
+          return;
+        }
 
         if (res.status === 403 || data.code === "ROOM_AUTH_FAILED") {
           showHint(el.roomModalHint, "방 비밀번호가 일치하지 않습니다. 올바른 비밀번호를 입력해 주세요.");
           if (targetRoomId === getSyncRoomId()) {
-            setCloudSyncStatus("locked", "🔒 방 잠금 오류");
+            setCloudSyncStatus("locked", "🔒 방 잠금 오류", data.message || "");
           }
           el.roomPasswordInput?.focus();
           el.roomPasswordInput?.select();
@@ -8816,11 +8850,11 @@
         }
 
         if (!res.ok) {
-          throw new Error(data.error || "방 정보를 불러오지 못했습니다.");
+          throw new Error(data.message || data.error || "방 정보를 불러오지 못했습니다.");
         }
 
         if (!data.configured) {
-          showHint(el.roomModalHint, "Supabase 환경변수가 설정되지 않아 클라우드 방에 연결할 수 없습니다.");
+          showHint(el.roomModalHint, data.message || "Supabase 환경변수가 설정되지 않아 클라우드 방에 연결할 수 없습니다.");
           return;
         }
 
@@ -8969,7 +9003,10 @@
         closeAppLockModal();
         showToast("비밀번호 인증이 완료되었습니다!");
         initialCloudSyncDone = true;
-        pullFromCloud({ manual: false });
+        await pullFromCloud({ manual: false });
+        if (hasLocalEditSinceLoad) {
+          scheduleCloudSync();
+        }
       } catch (err) {
         showHint(el.appLockError, err.message || "비밀번호 확인에 실패했습니다.");
         el.appLockPasswordInput?.focus();
