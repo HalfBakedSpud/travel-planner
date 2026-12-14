@@ -10,7 +10,19 @@ const { createClient } = require("@supabase/supabase-js");
 const app = express();
 const PORT = process.env.PORT || 3000;
 const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+const ITINERARY_MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash"];
 const NANO_BANANA_MODELS = ["gemini-3.1-flash-image-preview", "gemini-2.5-flash-image"];
+
+function resolveGeminiThinkingLevel(modelName) {
+  if (modelName === "gemini-3.8-flash") {
+    return "medium";
+  }
+  const raw = String(process.env.GEMINI_THINKING_LEVEL || "").trim().toLowerCase();
+  if (raw === "low" || raw === "medium" || raw === "high") {
+    return raw;
+  }
+  return "medium";
+}
 const GENERATED_VISUALS_DIR = path.join(__dirname, "generated-visuals");
 
 const rawSupabaseUrl = String(process.env.SUPABASE_URL || "").trim();
@@ -1160,6 +1172,7 @@ app.post("/api/generate-itinerary", async (req, res) => {
       lodgingMoveStyle = "auto",
       confirmedHotels = [],
       nightLocations = [],
+      hasConfirmedRental = false,
       extraRequest = "",
     } = req.body || {};
 
@@ -1193,11 +1206,32 @@ app.post("/api/generate-itinerary", async (req, res) => {
     };
     const lodgingStyleText = lodgingStyleMap[lodgingMoveStyle] || lodgingStyleMap.auto;
 
-    const confirmedHotelLines = Array.isArray(confirmedHotels) && confirmedHotels.length > 0
-      ? confirmedHotels
-          .map((h) => `- ${h.night === "all" ? "전체 박" : `${h.night}박 차`}: [확정 고정] ${h.name}${h.area ? ` (${h.area})` : ""}`)
+    const confirmedHotelList = Array.isArray(confirmedHotels) ? confirmedHotels : [];
+    const confirmedHotelLines = confirmedHotelList.length > 0
+      ? confirmedHotelList
+          .map((h) => `- ${h.night === "all" ? "전체 박" : `${h.night}박 차`}: [확정 숙소] "${h.name}"${h.area ? ` (사용자 참고 지역: ${h.area})` : ""}`)
           .join("\n")
       : "- 확정된 숙소 없음 (모든 박의 최적 숙박 지역을 AI가 동선에 맞춰 배정)";
+
+    // 연속 숙박(연박) 구간 자동 감지
+    const consecutiveStayNotes = [];
+    if (confirmedHotelList.some((h) => h.night === "all") && totalNights >= 2) {
+      consecutiveStayNotes.push(`전체 ${totalNights}박 동일 숙소 연박 (Day 2~Day ${totalDays - 1} 중간 날짜에 체크아웃·재체크인 절대 생성 금지)`);
+    } else if (confirmedHotelList.length >= 2) {
+      const sortedNights = [...confirmedHotelList]
+        .filter((h) => Number.isInteger(Number(h.night)) && h.name)
+        .sort((a, b) => Number(a.night) - Number(b.night));
+      for (let i = 0; i < sortedNights.length - 1; i += 1) {
+        const cur = sortedNights[i];
+        const nxt = sortedNights[i + 1];
+        if (Number(nxt.night) === Number(cur.night) + 1 && String(cur.name).trim() === String(nxt.name).trim()) {
+          consecutiveStayNotes.push(`${cur.night}박~${nxt.night}박(${cur.name}) 연속 숙박 → Day ${nxt.night}에 체크아웃·짐 적재·재체크인 절대 금지`);
+        }
+      }
+    }
+    const consecutiveStayNoteText = consecutiveStayNotes.length > 0
+      ? `\n- [연박 확정 규칙 — 엄수]: ${consecutiveStayNotes.join(" / ")}`
+      : "";
 
     const nightLocationLines = Array.isArray(nightLocations) && nightLocations.length > 0
       ? nightLocations
@@ -1209,11 +1243,44 @@ app.post("/api/generate-itinerary", async (req, res) => {
       ? daysMeta.map((d) => `- Day ${d.day}: ${d.date} (${d.weekday}요일)`).join("\n")
       : `- ${startDate} ~ ${endDate} (총 ${totalDays}일)`;
 
+    const isCarTransport = /자차|렌터카/.test(String(transport || "")) || Boolean(hasConfirmedRental);
+    const startMonth = Number(String(startDate || "").slice(5, 7)) || 0;
+    const isWinterSeason = [12, 1, 2, 3].includes(startMonth);
+    const isSnowyRegion = /홋카이도|삿포로|오타루|비에이|후라노|아사히카와|하코다테|노보리베쓰|아오모리|아키타|니가타|나가노|다테야마|강원|강릉|속초|평창|대관령|태백|인제|홍천|설악|한라/i.test(dest);
+    const winterDrivingRule = (isWinterSeason || isSnowyRegion) && isCarTransport
+      ? `\n   - [겨울철·강설 지역 자차 운전 보정]: ${startMonth ? `${startMonth}월 ` : ""}겨울철/강설 지역이므로 자차·렌터카 이동 시간은 일반 계절 대비 **1.3~1.5배 여유** 있게 산정해 \`transitFromPrev\`와 \`time\` 간격에 반영하세요.`
+      : "";
+
+    const extractFirstHHMM = (raw) => {
+      const m = String(raw || "").match(/(\d{1,2}:\d{2})/);
+      if (!m) return "";
+      const [h, min] = m[1].split(":").map(Number);
+      return Number.isFinite(h) && Number.isFinite(min) ? `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}` : "";
+    };
+    const formatMinutesHHMM = (mins) => {
+      const clamped = Math.max(0, Math.min(23 * 60 + 59, mins));
+      const h = Math.floor(clamped / 60);
+      const m = clamped % 60;
+      return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+    };
+    const inboundDepHHMM = extractFirstHHMM(inboundTime);
+    let returnTimelineRule = "";
+    if (inboundDepHHMM) {
+      const [ih, im] = inboundDepHHMM.split(":").map(Number);
+      const depTotalMins = ih * 60 + im;
+      const airportLeadMins = isDomestic ? 90 : 150; // 국제선 최소 2시간 30분 전 공항 도착
+      const rentalLeadMins = isCarTransport ? 40 : 0; // 렌터카 주유·반납·셔틀 40분 추가
+      const airportDeadline = formatMinutesHHMM(depTotalMins - airportLeadMins);
+      const rentalDeadline = formatMinutesHHMM(depTotalMins - airportLeadMins - rentalLeadMins);
+      returnTimelineRule = isCarTransport
+        ? `\n  * **[귀국일 역산 강제]**: 오는 편 출발(${inboundDepHHMM}) 기준 ${isDomestic ? "최소 1시간 30분 전" : "국제선 최소 2시간 30분 전"}(${airportDeadline})까지 공항 도착 필수이며, 렌터카 주유·반납·셔틀 시간(40분)을 더해 **늦어도 ${rentalDeadline}까지 렌터카 반납소 도착**으로 역산 배치하세요. 시간이 촉박하면 시내 브런치·카페 일정을 무리하게 넣지 말고 공항 내 식사나 간편식으로 대체하세요.`
+        : `\n  * **[귀국일 역산 강제]**: 오는 편 출발(${inboundDepHHMM}) 기준 ${isDomestic ? "최소 1시간 30분 전" : "국제선 최소 2시간 30분 전"}(**늦어도 ${airportDeadline}까지 공항 도착**)으로 역산 배치하세요. 시간이 촉박하면 시내 브런치 일정을 무리하게 넣지 말고 공항 내 식사나 간편식으로 대체하세요.`;
+    }
+
     const flightContext = outboundTime || inboundTime
-      ? `- 확정 항공편: 가는 편(${outboundTime || "미입력"}), 오는 편(${inboundTime || "미입력"})\n  * Day 1 첫 일정은 가는 편 도착 시간 약 2시간 뒤(입국·수하물·시내 이동 고려)부터 시작하세요.\n  * 마지막 날(Day ${totalDays}) 일정은 오는 편 출발 시간 약 3시간 전에 마무리되도록 구성하세요.`
+      ? `- 확정 항공편: 가는 편(${outboundTime || "미입력"}), 오는 편(${inboundTime || "미입력"})${outboundTime ? "\n  * Day 1 첫 일정은 가는 편 도착 시간 약 2시간 뒤(입국·수하물·시내 이동 고려)부터 시작하세요." : ""}${returnTimelineRule}`
       : `- 확정 항공편: 미입력 (Day 1은 오전 10~11시경 시작, 마지막 날은 오후 4~5시경 마무리로 자연스럽게 구성하세요.)`;
 
-    const isCarTransport = /자차|렌터카/.test(String(transport || ""));
     const verificationSourceRule = isDomestic
       ? `   - 대한민국 국내 여행지이므로 해외 지도 대신 **네이버 플레이스, 카카오맵, 공식 인스타그램 및 공식 안내 페이지** 검색 결과를 기준으로 정기휴무 요일, 브레이크타임, 라스트오더, 입장 마감 시간을 검증하세요.`
       : `   - 영구 폐업했거나 장기 휴관 중인 장소는 절대 포함하지 마세요.`;
@@ -1222,7 +1289,7 @@ app.post("/api/generate-itinerary", async (req, res) => {
       : "";
 
     const prompt = `당신은 실시간 영업 정보와 광역 동선·숙박 위치 최적화에 능숙한 전문 한국어 여행 플래너입니다.
-Google 검색을 활용해 추천하려는 식당·카페·관광지·박물관의 실제 영업 여부, 정기휴무일, 영업시간, 계절별 개방 여부를 검증한 뒤 아래 여행 조건에 맞는 완성도 높은 일차별 여행 일정과 박수별 최적 숙박 지역을 작성해 주세요.
+Google 검색(꼭 필요한 핵심 명소·식당 휴무일·숙소 위치·입장료 확인 위주로 3~5회 이내 묶음 검색 권장)을 활용해 실제 영업 여부, 정기휴무일, 영업시간, 계절별 개방 여부, 그리고 **숙소와 관광지 간 실제 이동 거리/소요 시간**을 검증한 뒤 아래 여행 조건에 맞는 일차별 여행 일정과 박수별 최적 숙박 지역을 간결한 JSON으로 작성해 주세요.
 
 [여행 기본 조건]
 - 여행 유형: ${isDomestic ? "대한민국 국내여행" : "해외여행"}
@@ -1231,61 +1298,69 @@ Google 검색을 활용해 추천하려는 식당·카페·관광지·박물관�
 - 일차별 날짜와 요일:
 ${dayLines}
 - 여행 인원: 성인 ${adults}명 (${companionType || (adults === 1 ? "혼자 여행" : "동행 여행")})
-- 이동수단: ${transport}
+- 이동수단: ${transport}${hasConfirmedRental ? " (렌터카 확정됨)" : ""}
 - 선호 여행 스타일: ${stylesText}
 - 숙소 이동 방식: ${lodgingStyleText}
-- 확정된 숙소 현황 (확정된 박은 반드시 해당 숙소 위치를 고정 거점으로 삼아 동선을 짜세요):
-${confirmedHotelLines}
+- 확정된 숙소 현황 (확정된 박은 해당 호텔의 실제 위치를 고정 거점으로 삼아 동선을 짜세요):
+${confirmedHotelLines}${consecutiveStayNoteText}
 - 현재 박수별 희망 지역 참고:
 ${nightLocationLines}
 ${flightContext}
 - 추가 요청사항: ${String(extraRequest || "").trim() || "없음"}
 
 [필수 검증 및 작성 규칙]
-1. [폐업·휴무·시간대 검증]:
+1. [폐업·휴무·시간대 검증 및 웨이팅 반영]:
 ${verificationSourceRule}
    - 영구 폐업했거나 장기 휴관 중인 장소는 절대 포함하지 마세요.
    - 각 날짜의 '요일'을 대조해 해당 요일이 정기휴무인 식당·박물관·관광지는 그날 일정에서 제외하세요.
    - 방문 예정 시간(HH:MM)이 실제 영업시간(브레이크 타임·라스트오더·입장 마감 포함) 안에 들어오도록 배치하고, 계절상 출입이 통제되는 장소(겨울철 폐쇄 등)도 제외하세요.
-2. [광역 권역 분석 및 박수별 숙박 위치 설계]:
+   - 피크타임 대기가 긴 유명 맛집(회전초밥, 징기스칸, 인기 라멘·스프카레 등)을 배치할 때는 식사 시간 외에 **실제 예상 대기 시간(40~90분)**을 뒤 일정의 시작 시각(\`time\`) 간격에 반드시 반영해 일정이 밀리지 않게 하세요.${winterDrivingRule}
+2. [확정 숙소 실제 위치 준수 및 광역 권역 설계]:
+   - 사용자가 확정한 숙소명 뒤에 AI가 임의로 \`(삿포로역)\`, \`(스스키노)\` 같은 가짜 지역 괄호 설명을 덧붙이지 말고, Google 검색으로 해당 호텔의 실제 행정구역과 위치를 조회해 실제 도보/차량 이동 수단과 소요 시간을 계산하세요.
+   - **실제 도보 15분(약 1.1km) 이상 거리를 도보 6~8분으로 왜곡하지 말고**, 실제 거리 기준에 맞춰 \`🚇 지하철/전철\`, \`🚌 버스\`, \`🚕 택시\`, \`🚗 자차\` 등 현실적인 이동 수단과 소요 시간을 표기하세요.
    - 여행지(${dest})의 실제 지리적 거리와 이동 시간을 계산해, 당일 왕복이 비효율적인 권역은 숙소 이동 방식(${lodgingMoveStyle})과 이동수단(${transport})을 고려해 숙소 이동 동선을 적극적으로 설계하세요.${domesticExtraRule}
    - 이미 확정된 숙소가 있는 박은 해당 숙소 위치를 절대 변경하지 말고 고정 거점으로 삼아 앞뒤 동선을 맞추세요.
-3. [일정표 내 체크인·복귀·숙소 이동 동선 명확화]:
-   - 숙소가 바뀌는 날에는 일정표 안에 반드시 아래 흐름을 포함하세요:
-     * 오전: "[이전 숙소명 또는 이전 지역 숙소] 체크아웃 및 짐 이동" (메모에 ${isCarTransport ? "차량 적재 및 이동·주차 팁" : "역 코인로커 또는 숙소 짐 보관 서비스 활용 팁"} 기재)
-     * 오후(15:00~16:00 전후): "[확정 숙소명 또는 추천 숙박 지역 숙소] 체크인 및 휴식"
-     * 밤(20:30~22:00 전후): "[해당 밤 숙소] 복귀 및 휴식"
-   - 연박하는 날에는 불필요한 체크아웃/체크인을 넣지 말고 기존 숙소에서 출발해 밤에 "[해당 밤 숙소] 복귀 및 휴식"으로 마무리하세요.
-   - 마지막 귀국 날(Day ${totalDays})은 전날 밤(${totalNights}박 차) 묵은 숙소 위치에서 출발하는 현실적인 귀가·공항 이동 시간표로 마무리하세요.
-4. [좌표 및 점심·저녁 식당 1~3순위 추천 (필수)]:
+3. [일정표 내 체크인·복귀·연박 처리]:
+   - **동일한 숙소에서 연속으로 숙박하는 연박 일정(1박 차·2박 차 동일 숙소 등)의 중간 날짜에는 '체크아웃 및 짐 적재'와 '재체크인' 일정을 절대 생성하지 마세요.** 연박 중간 날은 오전 "[숙소명] 출발" 또는 바로 첫 일정으로 시작하고, 밤에 "[숙소명] 복귀 및 휴식"만 표기하세요.
+   - 숙소가 실제로 다른 호텔/지역으로 바뀌는 날에만:
+     * 오전: "[이전 숙소명] 체크아웃 및 짐 이동" (메모에 ${isCarTransport ? "차량 적재 및 이동·주차 팁" : "역 코인로커 또는 숙소 짐 보관 서비스 활용 팁"} 기재)
+     * 오후(15:00~16:00 전후): "[새 숙소명] 체크인 및 휴식"
+     * 밤(20:30~22:00 전후): "[새 숙소명] 복귀 및 휴식"
+   - 마지막 귀국 날(Day ${totalDays})은 전날 밤(${totalNights}박 차) 묵은 숙소에서 출발해 위 [귀국일 역산 강제] 마감 시각을 지키는 현실적인 공항 이동 일정으로 마무리하세요.
+4. [실존 단일 상호명 강제 & 점심·저녁 식당 1~3순위 추천 (필수)]:
+   - 모든 \`place\`와 \`restaurantOptions[].name\`에는 **실제 영업 중인 단일 상호명만** 출력하세요. \`/ 1순위 식당\`, \`등 소바 전문\`, \`(호텔 내 또는 근교 브런치)\`, \`A 또는 B\` 같은 설명 문구나 불확실한 조합 상호명은 절대 넣지 마세요.
    - 모든 일정 항목(items)과 식당 추천 항목(restaurantOptions)에 대해 **도시 중심 좌표를 복붙하지 말고, 각 건물·관광지·식당의 실제 지리적 위도(lat)와 경도(lng) 숫자**를 반드시 개별적으로 찾아 포함하세요. (서로 다른 장소가 동일한 좌표로 중복되지 않도록 주의하세요.)
-   - 하루 일정 중 **점심(11:30~14:00)과 저녁(17:30~21:00) 식사 슬롯**에는 메인 식당(1순위) 외에 동선상 이동 가능한 대안 식당을 포함해 **총 3순위(rank: 1, 2, 3)**를 restaurantOptions 배열로 반드시 반환하세요. (식사가 아닌 관광·카페·숙소 항목은 restaurantOptions를 빈 배열 []로 두세요.)
+   - 하루 일정 중 **점심(11:30~14:00)과 저녁(17:30~21:00) 식사 슬롯**에는 메인 식당(1순위) 외에 동선상 이동 가능한 대안 식당을 포함해 **총 3순위(rank: 1, 2, 3)**를 restaurantOptions 배열로 반드시 반환하세요. (식사가 아닌 관광·카페·숙소 항목 및 숙박 플랜 포함 식사는 restaurantOptions를 빈 배열 []로 두세요.)
    - [평점 표기 규칙]:
      * ${isDomestic ? "국내여행이므로 네이버/카카오 검색 결과의 평점(예: '네이버 평점 4.5', '카카오 평점 4.3')을 ratingLabel에 표기하고, 확인 불가 시 없는 숫자를 지어내지 말고 '현지 인기 맛집'으로 표기하세요." : "해외여행 중 일본 지역이라면 Google 검색으로 실제 타베로그(Tabelog) 검색 결과에 노출된 평점(예: '타베로그 3.58')을 최우선으로 ratingLabel에 표기하세요. 타베로그 평점을 확인할 수 없거나 비일본 지역이면 없는 숫자를 지어내지 말고 '구글 평점 4.3' 또는 '현지 인기 맛집'으로 표기하세요."}
    - [영업 유무 교차 검증 및 웨이팅 대안]:
      * 1·2·3순위 식당 모두 해당 날짜의 정확한 요일과 식사 예정 시간에 실제 영업 중인지(정기휴무일·브레이크타임·라스트오더)를 교차 검증해 verifiedHours에 명시하세요.
-     * 각 식당의 예상 웨이팅·예약 팁을 waitingInfo(예: "웨이팅 약 40분 · 오픈 전 대기 권장", "웨이팅 짧음 · 회전율 빠름", "사전 예약 가능")에 기재하고, 1순위 웨이팅이 길 경우를 대비해 **2순위 또는 3순위 중 최소 1곳은 웨이팅이 적거나 예약이 수월한 대안 맛집**으로 구성하세요.
-   - [예상 식비 추정 (필수)]:
-     * 점심·저녁의 1·2·3순위 각 restaurantOptions 객체마다 estimatedCostPerPersonKRW와 priceNote를 반드시 포함하세요.
-     * estimatedCostPerPersonKRW: 해당 식당에서 일반 식사 1끼(대표 메뉴 1개 + 음료/사이드 등 일반적 주문 기준)를 할 때의 **성인 1인당 예상 비용(원화 환산 정수, 천 원 단위 반올림)** (예: 일본 라멘집 15000, 징기스칸/야키니쿠 45000, 국내 순두부집 13000). 해외여행은 최근 환율 기준으로 원화 환산 추정치를 산출하세요.
+     * 각 식당의 예상 웨이팅·예약 팁을 waitingInfo(예: "웨이팅 약 40~60분 · 오픈 전 대기 권장", "웨이팅 짧음 · 회전율 빠름", "사전 예약 가능")에 기재하고, 1순위 웨이팅이 길 경우를 대비해 **2순위 또는 3순위 중 최소 1곳은 웨이팅이 적거나 예약이 수월한 대안 맛집**으로 구성하세요.
+   - [예상 식비 추정 및 숙박 플랜 포함 이중 합산 방지 (필수)]:
+     * **료칸 가이세키 석식·조식, 온천 호텔 조석식, 올인클루시브 숙소 등 숙박 플랜에 이미 포함된 식사의 경우**: 일정 \`memo\`에 반드시 \`(숙박 플랜 포함)\`을 표기하고, \`estimatedCostPerPersonKRW\`는 **\`0\`**으로 반환하며 \`restaurantOptions\`는 빈 배열 \`[]\`(또는 \`estimatedCostPerPersonKRW: 0\`, \`priceNote: "숙박 플랜 포함 (0원)"\`)로 처리해 숙박비와 식비가 이중 합산되지 않도록 하세요.
+     * 일반 외식 점심·저녁의 1·2·3순위 각 restaurantOptions 객체마다 estimatedCostPerPersonKRW와 priceNote를 반드시 포함하세요.
+     * estimatedCostPerPersonKRW: 해당 식당에서 일반 식사 1끼(대표 메뉴 1개 + 음료/사이드 등 일반적 주문 기준)를 할 때의 **성인 1인당 예상 비용(원화 환산 정수, 천 원 단위 반올림)** (예: 일본 라멘집 15000, 징기스칸/야키니쿠 45000, 국내 순두부집 13000).
      * priceNote: 1인당 예상 가격과 기준 메뉴를 요약한 짧은 한글 문구 (예: "1인 약 18,000원 (런치 정식 기준)", "1인 약 45,000원 (대표 메뉴·주류 포함)").
    - [결제 수단(Cash Only) 및 구간 이동시간 (필수)]:
      * 모든 일정 항목(items)과 점심·저녁 1~3순위 식당(restaurantOptions)마다 paymentType과 estimatedCashPerPersonKRW를 반드시 포함하세요.
-     * paymentType: Google 검색으로 실제 결제 수단을 검증해 "cash_only"(현금만 가능), "cash_preferred"(현금 권장 / 일부 현금 필수), "card_ok"(카드·간편결제 가능) 중 하나를 반환하세요. 일본 라멘집·이자카야·노포·신사/사찰 입장료·로컬 버스·전통시장 등은 현금 전용 여부를 정확히 구분하세요.
+     * paymentType: Google 검색으로 실제 결제 수단을 검증해 "cash_only"(현금만 가능), "cash_preferred"(현금 권장 / 일부 현금 필수), "card_ok"(카드·간편결제 가능) 중 하나를 반환하세요.
      * estimatedCashPerPersonKRW: 현금 결제가 필요하거나 권장되는 성인 1인당 예상 현금 비용(원화 환산 정수). card_ok이면 0, cash_only 또는 cash_preferred이면 예상 식비·입장료·교통비(원)를 입력하세요.
-     * transitFromPrev: 각 일차의 첫 번째 항목은 "" 빈 문자열로 두고, 두 번째 항목부터는 직전 장소로부터의 예상 이동 수단과 소요 시간(예: "🚶 도보 약 10분", "🚇 지하철 약 18분", "🚗 자차 약 25분")을 반드시 작성하세요.
-   - [방문지 예상 입장료·이용료 확인 (필수)]:
-     * 식사·단순 이동이 아닌 모든 관광지·박물관·전망대·사찰·신사·체험·테마파크 방문 항목마다 Google 검색으로 실제 성인 입장료를 확인해 estimatedAdmissionPerPersonKRW와 admissionNote를 반드시 포함하세요.
+     * transitFromPrev: 각 일차의 첫 번째 항목은 "" 빈 문자열로 두고, 두 번째 항목부터는 직전 장소로부터의 실제 거리·소요 시간을 반영한 이동 수단과 소요 시간(예: "🚶 도보 약 10분", "🚇 지하철 약 18분", "🚗 자차 약 25분")을 반드시 작성하세요.
+   - [방문지 예상 입장료·유료 시설명 정확히 표기 (필수)]:
+     * 식사·단순 이동이 아닌 모든 관광지·박물관·전망대·사찰·신사·체험·테마파크 방문 항목마다 Google 검색으로 실제 성인 입장료를 확인해 estimatedAdmissionPerPersonKRW, admissionNote, admissionFacilityName을 반드시 포함하세요.
      * estimatedAdmissionPerPersonKRW: 성인 1인 기준 예상 입장료(원화 환산 정수, 천 원 단위 반올림). 무료 입장이거나 식사·숙소 체크인/복귀·단순 이동 일정이면 반드시 0을 반환하세요.
+     * admissionFacilityName: 무료 공원·광장과 유료 전망대·시설이 함께 포함된 경우(예: 오도리 공원 산책 + 삿포로 TV 타워 전망대) 경비 항목명이 헷갈리지 않도록 **실제 유료 시설명만** 정확히 적으세요(예: "삿포로 TV 타워 전망대"). 무료 장소거나 단독 유료 명소와 place 이름이 같다면 place명 또는 ""을 반환하세요.
      * admissionNote: 입장료 안내 짧은 한글 문구 (예: "1인 약 15,000원 (1,600엔)", "1인 8,000원 · 온라인 사전예매 권장", "무료 입장"). 식사·단순 이동·숙박 항목은 빈 문자열 ""을 반환하세요.
      * 입장료가 있는 장소의 paymentType이 cash_only 또는 cash_preferred라면(예: 일본 사찰·신사·전통 정원 등), estimatedCashPerPersonKRW에 estimatedAdmissionPerPersonKRW 금액이 빠짐없이 반영되도록 하세요.
    - 1순위 식당의 이름·대표 메뉴·영업시간·결제수단·좌표는 해당 식사 일정의 메인 place·memo·hoursInfo·paymentType·estimatedCashPerPersonKRW·lat·lng와 일치시키세요.
 5. [응답 형식]:
-   - 마크다운 설명 없이 아래 JSON 형식만 정확히 반환하세요.
+   - 마크다운 설명 없이 아래 JSON 형식만 정확히 반환하고, 각 텍스트 필드(memo, reason, waitingInfo, verifiedHours, priceNote, admissionNote)는 핵심만 담아 25자 안팎의 짧은 1줄로 작성해 응답 속도를 높이세요.
    - visitStatus는 반드시 "방문 가능", "사전 예약 필요", "방문 전 확인 필요" 중 하나만 사용하세요.
    - hoursInfo는 "11:00~21:00 · 수요일 휴무"처럼 간결하게 작성하세요 (숙소 체크인/체크아웃/복귀 항목은 "체크인 15:00 / 체크아웃 11:00" 등).
    - recommendedLodgingByNight에는 1박 차부터 ${totalNights}박 차까지 모든 박의 추천 숙박 지역(area: 숙소 검색에 바로 쓰기 좋은 구체적 지역명, 예 ${isDomestic ? '"강릉 경포·안목", "속초 중앙시장·영랑호"' : '"삿포로역·스스키노", "조잔케이 온천"'})과 1줄 이유(reason)를 반드시 빠짐없이 포함하세요.
-   - packingList는 ${dest}의 계절(${startDate.slice(5, 7)}월)·이동수단·여행 스타일에 맞는 준비물 5~8개를 한국어로 작성하세요.
+   - packingList는 ${dest}의 계절(${startDate.slice(5, 7)}월)·이동수단·여행 스타일에 맞는 준비물 5~8개를 한국어로 작성하세요.`;
+
+    const promptJsonExample = `
 
 {
   "recommendedTitle": "${isDomestic ? "예: 강릉·속초 동해안 미식 힐링 2박 3일" : "예: 삿포로·조잔케이 겨울 미식 온천 4박 5일"}",
@@ -1298,13 +1373,14 @@ ${verificationSourceRule}
       "items": [
         {
           "time": "12:00",
-          "place": "실제 식당명 (1순위)",
+          "place": "단일 실제 상호명",
           "memo": "대표 메뉴 및 핵심 팁 1줄",
           "hoursInfo": "11:00~21:00 · 수요일 휴무",
           "visitStatus": "방문 가능",
           "paymentType": "cash_only",
           "estimatedCashPerPersonKRW": 18000,
           "estimatedAdmissionPerPersonKRW": 0,
+          "admissionFacilityName": "",
           "admissionNote": "",
           "transitFromPrev": "🚇 지하철 약 15분",
           "lat": 43.0686,
@@ -1312,11 +1388,11 @@ ${verificationSourceRule}
           "restaurantOptions": [
             {
               "rank": 1,
-              "name": "실제 식당명 (1순위)",
+              "name": "단일 실제 상호명",
               "ratingLabel": "${isDomestic ? "네이버 평점 4.5" : "타베로그 3.58"}",
               "signatureMenu": "대표 메뉴 1줄 설명",
               "verifiedHours": "11:00~21:00 (L.O 20:30) · 수요일 휴무",
-              "waitingInfo": "웨이팅 약 30분 · 오픈 전 대기 권장",
+              "waitingInfo": "웨이팅 약 40분 · 오픈 전 대기 권장",
               "estimatedCostPerPersonKRW": 18000,
               "priceNote": "1인 약 18,000원 (런치 정식 기준)",
               "paymentType": "cash_only",
@@ -1331,6 +1407,7 @@ ${verificationSourceRule}
   ],
   "packingList": ["보조배터리", "편한 운동화"]
 }`;
+    const fullPrompt = `${prompt}${promptJsonExample}`;
 
     const responseSchema = {
       type: Type.OBJECT,
@@ -1367,6 +1444,7 @@ ${verificationSourceRule}
                     paymentType: { type: Type.STRING },
                     estimatedCashPerPersonKRW: { type: Type.INTEGER },
                     estimatedAdmissionPerPersonKRW: { type: Type.INTEGER },
+                    admissionFacilityName: { type: Type.STRING },
                     admissionNote: { type: Type.STRING },
                     transitFromPrev: { type: Type.STRING },
                     lat: { type: Type.NUMBER },
@@ -1438,18 +1516,59 @@ ${verificationSourceRule}
     let groundedUsed = false;
     let lastError = null;
 
-    // 1차: Google Search Grounding 활성화 호출
-    for (const modelName of GEMINI_MODELS) {
-      try {
-        console.log(`[Itinerary AI] Grounding 호출 시도: ${modelName} (${dest}, ${totalDays}일)`);
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: {
+    // 1차: gemini-4-hydrogen (thinkingLevel: env or "medium") + Google Search Grounding -> 실패(429·타임아웃 등) 시 gemini-3.8-flash 자동 폴백
+    const callItineraryModel = async (modelName, useSearchTool) => {
+      const thinkingLevel = resolveGeminiThinkingLevel(modelName);
+      const baseConfig = useSearchTool
+        ? {
             tools: [{ googleSearch: {} }],
             temperature: 0.3,
-          },
+          }
+        : {
+            responseMimeType: "application/json",
+            responseSchema,
+            temperature: 0.3,
+          };
+
+      const runWithTimeout = (cfg) => {
+        const timeoutMs = useSearchTool ? 105000 : 60000;
+        let timerId = null;
+        return Promise.race([
+          ai.models.generateContent({
+            model: modelName,
+            contents: fullPrompt,
+            config: cfg,
+          }),
+          new Promise((_, reject) => {
+            timerId = setTimeout(() => {
+              reject(new Error(`${modelName} 응답 시간 초과 (${Math.round(timeoutMs / 1000)}초)`));
+            }, timeoutMs);
+          }),
+        ]).finally(() => {
+          if (timerId) clearTimeout(timerId);
         });
+      };
+
+      try {
+        return await runWithTimeout({
+          ...baseConfig,
+          thinkingConfig: { thinkingLevel },
+        });
+      } catch (err) {
+        const msg = String(err?.message || "");
+        if (/thinkingConfig|thinking_level|thinkingLevel/i.test(msg) && err?.status === 400) {
+          console.warn(`[Itinerary AI] ${modelName} thinkingConfig 미지원 응답으로 thinkingConfig 제외 재시도`);
+          return await runWithTimeout(baseConfig);
+        }
+        throw err;
+      }
+    };
+
+    for (const modelName of ITINERARY_MODELS) {
+      try {
+        const lvl = resolveGeminiThinkingLevel(modelName);
+        console.log(`[Itinerary AI] Grounding 호출 시도: ${modelName} (thinkingLevel=${lvl}, ${dest}, ${totalDays}일)`);
+        const response = await callItineraryModel(modelName, true);
         const candidateJson = extractJsonFromText(response.text);
         if (!candidateJson || !Array.isArray(candidateJson.days)) {
           throw new Error("일정 JSON에 days 배열이 없습니다.");
@@ -1459,25 +1578,17 @@ ${verificationSourceRule}
         groundedUsed = true;
         break;
       } catch (err) {
-        console.warn(`[Itinerary AI] Grounding ${modelName} 실패:`, err.message);
+        console.warn(`[Itinerary AI] Grounding ${modelName} 실패 (자동 폴백 진행):`, err.message);
         lastError = err;
       }
     }
 
     // 2차 폴백: 검색 도구 오류 시 일반 구조화 JSON 호출
     if (!parsed) {
-      for (const modelName of GEMINI_MODELS) {
+      for (const modelName of ITINERARY_MODELS) {
         try {
           console.log(`[Itinerary AI] 일반 JSON 폴백 시도: ${modelName}`);
-          const response = await ai.models.generateContent({
-            model: modelName,
-            contents: prompt,
-            config: {
-              responseMimeType: "application/json",
-              responseSchema,
-              temperature: 0.3,
-            },
-          });
+          const response = await callItineraryModel(modelName, false);
           const candidateJson = extractJsonFromText(response.text);
           if (!candidateJson || !Array.isArray(candidateJson.days)) {
             throw new Error("일정 JSON에 days 배열이 없습니다.");
@@ -2726,28 +2837,37 @@ function normalizeScheduleItem(it, idx, parseCoordFn) {
   const lng = parseCoord(it.lng, 180);
 
   const rawOptions = Array.isArray(it.restaurantOptions) ? it.restaurantOptions : [];
+  const itemMemoText = String(it.memo || "").trim();
+  const isLodgingIncludedMeal = /숙박\s*플랜\s*포함|조식\s*포함|석식\s*포함/i.test(`${place} ${itemMemoText}`);
+
   const restaurantOptions = rawOptions
     .slice(0, 3)
     .map((opt, optIdx) => {
       const name = String(opt?.name || "").trim();
       if (!name) return null;
+      const rawPriceNote = String(opt?.priceNote || "").trim();
+      const optIsLodgingIncluded =
+        isLodgingIncludedMeal || /숙박\s*플랜\s*포함/i.test(`${name} ${rawPriceNote}`);
       const rawCost = Number(opt?.estimatedCostPerPersonKRW);
-      const estimatedCostPerPersonKRW =
-        Number.isFinite(rawCost) && rawCost > 0
+      const estimatedCostPerPersonKRW = optIsLodgingIncluded
+        ? 0
+        : Number.isFinite(rawCost) && rawCost > 0
           ? Math.max(1000, Math.round(rawCost / 1000) * 1000)
           : null;
-      const rawPriceNote = String(opt?.priceNote || "").trim();
-      const priceNote =
-        rawPriceNote ||
-        (estimatedCostPerPersonKRW
-          ? `1인 약 ${estimatedCostPerPersonKRW.toLocaleString("ko-KR")}원`
-          : "");
+      const priceNote = optIsLodgingIncluded
+        ? (rawPriceNote || "숙박 플랜 포함 (0원)")
+        : rawPriceNote ||
+          (estimatedCostPerPersonKRW
+            ? `1인 약 ${estimatedCostPerPersonKRW.toLocaleString("ko-KR")}원`
+            : "");
       const optPayType = normalizePaymentType(opt?.paymentType);
-      const optCash = normalizeCashPerPerson(
-        opt?.estimatedCashPerPersonKRW,
-        optPayType,
-        estimatedCostPerPersonKRW || 0
-      );
+      const optCash = optIsLodgingIncluded
+        ? 0
+        : normalizeCashPerPerson(
+            opt?.estimatedCashPerPersonKRW,
+            optPayType,
+            estimatedCostPerPersonKRW || 0
+          );
       return {
         rank: Number(opt.rank) || optIdx + 1,
         name,
@@ -2770,15 +2890,18 @@ function normalizeScheduleItem(it, idx, parseCoordFn) {
   const parsedAdmission = parseInt(rawAdmDigits, 10) || 0;
   const estimatedAdmissionPerPersonKRW =
     parsedAdmission > 0 ? Math.max(1000, Math.round(parsedAdmission / 1000) * 1000) : 0;
+  const admissionFacilityName = String(it?.admissionFacilityName || "").trim();
   const admissionNote = String(it?.admissionNote || "").trim();
 
   const firstRestCost = restaurantOptions[0]?.estimatedCostPerPersonKRW || 0;
   const itemPaymentType = normalizePaymentType(it.paymentType || restaurantOptions[0]?.paymentType);
-  let itemCashCost = normalizeCashPerPerson(
-    it.estimatedCashPerPersonKRW,
-    itemPaymentType,
-    firstRestCost || estimatedAdmissionPerPersonKRW
-  );
+  let itemCashCost = isLodgingIncludedMeal
+    ? 0
+    : normalizeCashPerPerson(
+        it.estimatedCashPerPersonKRW,
+        itemPaymentType,
+        firstRestCost || estimatedAdmissionPerPersonKRW
+      );
   if (
     itemPaymentType !== "card_ok" &&
     restaurantOptions.length === 0 &&
@@ -2795,12 +2918,13 @@ function normalizeScheduleItem(it, idx, parseCoordFn) {
   return {
     time: rawTime,
     place,
-    memo: String(it.memo || "").trim(),
+    memo: itemMemoText,
     hoursInfo: String(it.hoursInfo || "").trim(),
     visitStatus,
     paymentType: itemPaymentType,
     estimatedCashPerPersonKRW: itemCashCost,
     estimatedAdmissionPerPersonKRW,
+    admissionFacilityName,
     admissionNote,
     transitFromPrev: idx === 0 ? "" : String(it.transitFromPrev || "").trim(),
     lat,
@@ -3379,6 +3503,11 @@ app.post("/api/recommend-rental-cars", async (req, res) => {
     const targetArea = String(city || pickupPoint).trim();
     const itinerarySummary = String(itineraryPlaces || "").trim();
 
+    const luggageRuleText =
+      safeAdults >= 3
+        ? `\n- **[수하물 적재 필수 조건 — 성인 ${safeAdults}명]**: 성인 3~4명 이상과 대형 캐리어(${safeAdults}개) 적재를 고려해 3열 접이식 소형 미니밴(**토요타 시엔타(Sienta)**, 혼다 프리드, 경차·소형 해치백 등)은 적재 불가하므로 **추천에서 완전히 제외**하세요. 반드시 수하물 적재가 가능한 **중형 SUV(토요타 RAV4, 코롤라 크로스, 쏘렌토/싼타페급)** 이상 또는 **정식 미니밴(토요타 노아(Noah)·복시(Voxy)·닛산 세레나(Serena), 카니발급)**만 추천하세요.`
+        : "";
+
     const prompt = `당신은 ${isDomestic ? "대한민국 국내" : "해외"} 렌트카 전문 컨시어지입니다.
 Google 검색으로 최신 현지 렌트카 시세와 도로 사정, 유가 정보를 참고해 아래 조건에 맞는 3가지 등급별 맞춤 렌트카 추천안을 JSON으로 작성해 주세요.
 
@@ -3387,16 +3516,16 @@ Google 검색으로 최신 현지 렌트카 시세와 도로 사정, 유가 정�
 - 여행지: ${targetArea}
 - 픽업/반납 지점: ${pickupPoint || targetArea}
 - 대여 기간: ${startDate || "미정"} ~ ${endDate || "미정"} (약 ${rentalDays}일 기준)
-- 탑승 인원: 성인 ${safeAdults}명 (수하물 캐리어 적재 고려)
+- 탑승 인원: 성인 ${safeAdults}명 (수하물 캐리어 ${safeAdults}개 적재 고려)${luggageRuleText}
 - 희망 차급: ${carClassPref || "전체 추천"}
 - 겨울/산간 옵션 (스노우타이어·4WD): ${winterGear ? "필수 포함 (눈길/결빙 대비 4WD·스노우타이어 비용 반영)" : "일반 타이어 기준"}
 - 일정 주요 방문지: ${itinerarySummary || "등록된 세부 일정 없음 (해당 지역 주요 관광지·근교 왕복 기준 추정)"}
 
 [추천 규칙]
 1. 반드시 **3가지 티어**를 반환하세요:
-   - 1) \`실속 추천\` (경제적인 경차·소형 또는 가성비 모델)
-   - 2) \`밸런스 표준 추천\` (주행 안정성·트렁크 공간·가성비가 균형 잡힌 대표 모델)
-   - 3) \`여유 공간·패밀리 추천\` (넓은 트렁크·SUV·미니밴/하이브리드 등 쾌적한 모델)
+   - 1) \`실속 추천\` (${safeAdults >= 3 ? "캐리어 적재가 가능한 준중형 왜건/중형 세단 또는 중형 SUV 엔트리급" : "경제적인 경차·소형 또는 가성비 모델"})
+   - 2) \`밸런스 표준 추천\` (${safeAdults >= 3 ? "중형 SUV(RAV4, 스포티지/투싼급 이상)" : "주행 안정성·트렁크 공간·가성비가 균형 잡힌 대표 모델"})
+   - 3) \`여유 공간·패밀리 추천\` (${safeAdults >= 3 ? "정식 미니밴(노아·복시·세레나·카니발급) 또는 대형 SUV" : "넓은 트렁크·SUV·미니밴/하이브리드 등 쾌적한 모델"})
 2. \`estimatedTotalKRW\`는 **${rentalDays}일 대여 + 완전자차(슈퍼면책/NOC 포함)${winterGear ? " + 스노우타이어/4WD 옵션" : ""} 기준 현실적인 원화 환산 총액 정수**(천 원 단위 반올림)로 계산하세요.
 3. **예상 유류비(기름값) 산출 규칙 (필수)**:
    - \`estimatedFuelKRW\`: 여행 일수(${rentalDays}일), ${itinerarySummary ? "위 일정 방문지 간 예상 주행거리(km)" : `${targetArea} 주요 관광 권역 예상 주행거리(km)`}, 해당 추천 차종(\`carModelExample\`)의 실연비(하이브리드/경차/SUV/미니밴${winterGear ? " 및 겨울철 4WD 연비 감안" : ""}), 해당 국가·지역 최신 평균 유가(원화 환산)를 반영한 **예상 총 기름값(원화 환산 정수, 천 원 단위 반올림)**

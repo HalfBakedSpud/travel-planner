@@ -1715,6 +1715,20 @@
   }
 
   // 렌더링: 선택된 일차의 일정 목록
+  const SUB_REGION_PLACE_PATTERN =
+    /오타루|조잔케이|비에이|후라노|노보리베쓰|노보리베츠|도야|아사히카와|하코다테|신치토세|시로이\s*코이비토|교토|고베|나라|우지|아라시야마|유후인|벳푸|다자이후|구마모토|하코네|가마쿠라|에노시마|가와구치코|닛코|요코하마|디즈니|속초|양양|고성|삼척|동해|평창|주문진|경포|안목|서귀포|애월|성산|중문|우도|공항|터미널/;
+
+  function buildMapSearchQuery(placeName, fallbackCity = "") {
+    const cleanPlace = String(placeName || "").trim();
+    const cleanCity = String(fallbackCity || "").trim();
+    if (!cleanPlace) return cleanCity;
+    if (!cleanCity || cleanPlace.includes(cleanCity)) return cleanPlace;
+    if (SUB_REGION_PLACE_PATTERN.test(cleanPlace)) {
+      return cleanPlace;
+    }
+    return `${cleanCity} ${cleanPlace}`;
+  }
+
   function renderSchedules() {
     const start = parseLocalDate(state.startDate);
     const end = parseLocalDate(state.endDate);
@@ -1856,7 +1870,7 @@
       }
 
       const mapCity = (item.city || state.aiItinerary.city || state.hotels.city || "").trim();
-      const mapQuery = encodeURIComponent(mapCity ? `${mapCity} ${item.place}` : item.place);
+      const mapQuery = encodeURIComponent(buildMapSearchQuery(item.place, mapCity));
 
       const metaRow = document.createElement("div");
       metaRow.className = "schedule-meta-row";
@@ -2040,7 +2054,7 @@
             optMeta.appendChild(wSpan);
           }
 
-          const optMapQuery = encodeURIComponent(mapCity ? `${mapCity} ${opt.name}` : opt.name);
+          const optMapQuery = encodeURIComponent(buildMapSearchQuery(opt.name, mapCity));
           if (currentMode === "domestic") {
             const nLink = document.createElement("a");
             nLink.className = "schedule-map-link is-naver";
@@ -2314,8 +2328,17 @@
     const selectedOpt = getSelectedRestaurantOption(item);
     if (!selectedOpt) return false;
 
+    const isLodgingIncluded = /숙박\s*플랜\s*포함|조식\s*포함|석식\s*포함/i.test(
+      `${item.place || ""} ${item.memo || ""} ${selectedOpt.priceNote || ""}`
+    );
     const perPerson = Number(selectedOpt.estimatedCostPerPersonKRW);
-    if (!Number.isFinite(perPerson) || perPerson <= 0) return false;
+    if (isLodgingIncluded || !Number.isFinite(perPerson) || perPerson <= 0) {
+      removeMealExpenseForScheduleItem(dayKey, item, itemIndex);
+      if (item && item.mealExpenseSource) {
+        delete item.mealExpenseSource;
+      }
+      return false;
+    }
 
     const cleanPerPerson = Math.round(perPerson);
     const sourceKey = item.mealExpenseSource || `meal_${dayKey}_${itemIndex}`;
@@ -2407,8 +2430,9 @@
     const sourceKey = item.admissionExpenseSource || `admission_${dayKey}_${itemIndex}`;
     item.admissionExpenseSource = sourceKey;
 
-    const placeName = String(item.place || "관광지").trim();
-    const title = `[Day ${dayKey}] ${placeName} 입장료 (예상)`;
+    const rawFacility = String(item.admissionFacilityName || item.place || "관광지").trim();
+    const feeSuffix = /입장료|이용료|관람료$/.test(rawFacility) ? rawFacility : `${rawFacility} 입장료`;
+    const title = `[Day ${dayKey}] ${feeSuffix} (예상)`;
     const totalAmount = Math.round(cleanPerPerson * Math.max(1, Math.min(8, Number(adults) || 1)));
     const paymentMethod =
       item.paymentType === "cash_only" || item.paymentType === "cash_preferred" ? "cash" : "card";
@@ -5866,6 +5890,7 @@
           lodgingMoveStyle: state.aiItinerary.lodgingMoveStyle || "auto",
           confirmedHotels,
           nightLocations,
+          hasConfirmedRental: Boolean(state.rentalCar?.confirmed),
           extraRequest: (state.aiItinerary.extraRequest || "").trim(),
         }),
       });
@@ -5916,6 +5941,7 @@
             paymentType: item.paymentType || "card_ok",
             estimatedCashPerPersonKRW: Number(item.estimatedCashPerPersonKRW) || 0,
             estimatedAdmissionPerPersonKRW: Number(item.estimatedAdmissionPerPersonKRW) || 0,
+            admissionFacilityName: String(item.admissionFacilityName || "").trim(),
             admissionNote: String(item.admissionNote || "").trim(),
             transitFromPrev: String(item.transitFromPrev || "").trim(),
             lat: typeof item.lat === "number" ? item.lat : null,
@@ -7067,7 +7093,7 @@
     if (items.length === 0) return "";
     const toPlaceQuery = (it) => {
       const city = (it.city || state.aiItinerary.city || getDefaultBaseCity() || "").trim();
-      return city && !it.place.includes(city) ? `${city} ${it.place}` : it.place;
+      return buildMapSearchQuery(it.place, city);
     };
     const queries = items.map(toPlaceQuery);
     if (queries.length === 1) {
@@ -8564,7 +8590,7 @@
                   ? `<span class="badge pref">💴 현금 권장</span>`
                   : `<span class="badge card">💳 카드 가능</span>`;
             const transit = idx > 0 && it.transitFromPrev ? `<div class="transit">${escapeHtml(it.transitFromPrev)}</div>` : "";
-            const q = encodeURIComponent(city ? `${city} ${it.place}` : it.place);
+            const q = encodeURIComponent(buildMapSearchQuery(it.place, city));
             const mapLink =
               currentMode === "domestic"
                 ? `<a href="https://map.naver.com/p/search/${q}" target="_blank">네이버지도</a> · <a href="https://map.kakao.com/link/search/${q}" target="_blank">카카오맵</a>`
