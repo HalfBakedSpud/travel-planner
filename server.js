@@ -23,6 +23,87 @@ function resolveGeminiThinkingLevel(modelName) {
   }
   return "medium";
 }
+
+async function generateJsonWithGeminiModels(
+  ai,
+  {
+    models = ITINERARY_MODELS,
+    contents,
+    useSearchTool = false,
+    responseSchema = null,
+    temperature = 0.2,
+    timeoutMs = 75000,
+    logTag = "Gemini AI",
+    validate = null,
+  }
+) {
+  let lastError = null;
+
+  const invokeModel = async (modelName, withSearch) => {
+    const thinkingLevel = resolveGeminiThinkingLevel(modelName);
+    const baseConfig = withSearch
+      ? { tools: [{ googleSearch: {} }], temperature }
+      : {
+          responseMimeType: "application/json",
+          ...(responseSchema ? { responseSchema } : {}),
+          temperature,
+        };
+
+    const runWithTimeout = (cfg) => {
+      let timerId = null;
+      return Promise.race([
+        ai.models.generateContent({ model: modelName, contents, config: cfg }),
+        new Promise((_, reject) => {
+          timerId = setTimeout(() => {
+            reject(new Error(`${modelName} 응답 시간 초과 (${Math.round(timeoutMs / 1000)}초)`));
+          }, timeoutMs);
+        }),
+      ]).finally(() => {
+        if (timerId) clearTimeout(timerId);
+      });
+    };
+
+    try {
+      return await runWithTimeout({
+        ...baseConfig,
+        thinkingConfig: { thinkingLevel },
+      });
+    } catch (err) {
+      const msg = String(err?.message || "");
+      if (/thinkingConfig|thinking_level|thinkingLevel/i.test(msg) && err?.status === 400) {
+        console.warn(`[${logTag}] ${modelName} thinkingConfig 미지원 응답으로 제외 재시도`);
+        return await runWithTimeout(baseConfig);
+      }
+      throw err;
+    }
+  };
+
+  const modes = useSearchTool ? [true, false] : [false];
+  for (const withSearch of modes) {
+    for (const modelName of models) {
+      try {
+        const lvl = resolveGeminiThinkingLevel(modelName);
+        console.log(
+          `[${logTag}] ${withSearch ? "Grounding" : "JSON"} 호출 시도: ${modelName} (thinkingLevel=${lvl})`
+        );
+        const response = await invokeModel(modelName, withSearch);
+        const parsed = extractJsonFromText(response.text);
+        if (typeof validate === "function" && !validate(parsed)) {
+          throw new Error(`${logTag} 응답 JSON 유효성 검사에 실패했습니다.`);
+        }
+        return { parsed, modelUsed: modelName, groundedUsed: withSearch };
+      } catch (err) {
+        console.warn(
+          `[${logTag}] ${withSearch ? "Grounding" : "JSON"} ${modelName} 실패:`,
+          err.message
+        );
+        lastError = err;
+      }
+    }
+  }
+
+  throw lastError || new Error(`${logTag} AI 모델 호출에 실패했습니다.`);
+}
 const GENERATED_VISUALS_DIR = path.join(__dirname, "generated-visuals");
 
 const rawSupabaseUrl = String(process.env.SUPABASE_URL || "").trim();
@@ -515,32 +596,16 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
     required: ["summary", "recommendations"],
   };
 
-  let lastError = null;
-  for (const modelName of GEMINI_MODELS) {
-    try {
-      const response = await ai.models.generateContent({
-        model: modelName,
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema,
-          temperature: 0.2,
-        },
-      });
-
-      const parsed = extractJsonFromText(response.text);
-      if (!parsed || !Array.isArray(parsed.recommendations)) {
-        throw new Error("Gemini 응답 JSON에 recommendations 배열이 없습니다.");
-      }
-
-      return { parsed, modelUsed: modelName };
-    } catch (err) {
-      console.warn(`[Gemini] 모델 ${modelName} 호출 실패:`, err.message);
-      lastError = err;
-    }
-  }
-
-  throw lastError || new Error("모든 Gemini 모델 호출에 실패했습니다.");
+  const { parsed, modelUsed } = await generateJsonWithGeminiModels(ai, {
+    models: ITINERARY_MODELS,
+    contents: prompt,
+    responseSchema,
+    temperature: 0.2,
+    timeoutMs: 60000,
+    logTag: "Flight AI",
+    validate: (json) => Boolean(json && Array.isArray(json.recommendations)),
+  });
+  return { parsed, modelUsed };
 }
 
 app.post("/api/recommend-flights", async (req, res) => {
@@ -850,33 +915,16 @@ ${workdayRule}
   };
 
   const contents = [{ text: prompt }, ...imageParts];
-  let lastError = null;
-
-  for (const modelName of GEMINI_MODELS) {
-    try {
-      const response = await ai.models.generateContent({
-        model: modelName,
-        contents,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema,
-          temperature: 0.2,
-        },
-      });
-
-      const parsed = extractJsonFromText(response.text);
-      if (!parsed || !Array.isArray(parsed.recommendations)) {
-        throw new Error("Gemini 스크린샷 분석 응답에 recommendations 배열이 없습니다.");
-      }
-
-      return { parsed, modelUsed: modelName };
-    } catch (err) {
-      console.warn(`[Gemini Screenshot] 모델 ${modelName} 호출 실패:`, err.message);
-      lastError = err;
-    }
-  }
-
-  throw lastError || new Error("모든 Gemini 모델 호출에 실패했습니다.");
+  const { parsed, modelUsed } = await generateJsonWithGeminiModels(ai, {
+    models: ITINERARY_MODELS,
+    contents,
+    responseSchema,
+    temperature: 0.2,
+    timeoutMs: 75000,
+    logTag: "Flight Screenshot AI",
+    validate: (json) => Boolean(json && Array.isArray(json.recommendations)),
+  });
+  return { parsed, modelUsed };
 }
 
 app.post("/api/analyze-flight-screenshots", async (req, res) => {
@@ -1549,102 +1597,16 @@ ${verificationSourceRule}
     };
 
     const ai = new GoogleGenAI({ apiKey: geminiApiKey });
-    let parsed = null;
-    let modelUsed = "";
-    let groundedUsed = false;
-    let lastError = null;
-
-    // 1차: gemini-4-hydrogen (thinkingLevel: env or "medium") + Google Search Grounding -> 실패(429·타임아웃 등) 시 gemini-3.8-flash 자동 폴백
-    const callItineraryModel = async (modelName, useSearchTool) => {
-      const thinkingLevel = resolveGeminiThinkingLevel(modelName);
-      const baseConfig = useSearchTool
-        ? {
-            tools: [{ googleSearch: {} }],
-            temperature: 0.3,
-          }
-        : {
-            responseMimeType: "application/json",
-            responseSchema,
-            temperature: 0.3,
-          };
-
-      const runWithTimeout = (cfg) => {
-        const timeoutMs = useSearchTool ? 105000 : 60000;
-        let timerId = null;
-        return Promise.race([
-          ai.models.generateContent({
-            model: modelName,
-            contents: fullPrompt,
-            config: cfg,
-          }),
-          new Promise((_, reject) => {
-            timerId = setTimeout(() => {
-              reject(new Error(`${modelName} 응답 시간 초과 (${Math.round(timeoutMs / 1000)}초)`));
-            }, timeoutMs);
-          }),
-        ]).finally(() => {
-          if (timerId) clearTimeout(timerId);
-        });
-      };
-
-      try {
-        return await runWithTimeout({
-          ...baseConfig,
-          thinkingConfig: { thinkingLevel },
-        });
-      } catch (err) {
-        const msg = String(err?.message || "");
-        if (/thinkingConfig|thinking_level|thinkingLevel/i.test(msg) && err?.status === 400) {
-          console.warn(`[Itinerary AI] ${modelName} thinkingConfig 미지원 응답으로 thinkingConfig 제외 재시도`);
-          return await runWithTimeout(baseConfig);
-        }
-        throw err;
-      }
-    };
-
-    for (const modelName of ITINERARY_MODELS) {
-      try {
-        const lvl = resolveGeminiThinkingLevel(modelName);
-        console.log(`[Itinerary AI] Grounding 호출 시도: ${modelName} (thinkingLevel=${lvl}, ${dest}, ${totalDays}일)`);
-        const response = await callItineraryModel(modelName, true);
-        const candidateJson = extractJsonFromText(response.text);
-        if (!candidateJson || !Array.isArray(candidateJson.days)) {
-          throw new Error("일정 JSON에 days 배열이 없습니다.");
-        }
-        parsed = candidateJson;
-        modelUsed = modelName;
-        groundedUsed = true;
-        break;
-      } catch (err) {
-        console.warn(`[Itinerary AI] Grounding ${modelName} 실패 (자동 폴백 진행):`, err.message);
-        lastError = err;
-      }
-    }
-
-    // 2차 폴백: 검색 도구 오류 시 일반 구조화 JSON 호출
-    if (!parsed) {
-      for (const modelName of ITINERARY_MODELS) {
-        try {
-          console.log(`[Itinerary AI] 일반 JSON 폴백 시도: ${modelName}`);
-          const response = await callItineraryModel(modelName, false);
-          const candidateJson = extractJsonFromText(response.text);
-          if (!candidateJson || !Array.isArray(candidateJson.days)) {
-            throw new Error("일정 JSON에 days 배열이 없습니다.");
-          }
-          parsed = candidateJson;
-          modelUsed = modelName;
-          groundedUsed = false;
-          break;
-        } catch (err) {
-          console.warn(`[Itinerary AI] 폴백 ${modelName} 실패:`, err.message);
-          lastError = err;
-        }
-      }
-    }
-
-    if (!parsed) {
-      throw lastError || new Error("AI 일정 생성에 실패했습니다.");
-    }
+    const { parsed, modelUsed, groundedUsed } = await generateJsonWithGeminiModels(ai, {
+      models: ITINERARY_MODELS,
+      contents: fullPrompt,
+      useSearchTool: true,
+      responseSchema,
+      temperature: 0.3,
+      timeoutMs: 105000,
+      logTag: "Itinerary AI",
+      validate: (json) => Boolean(json && Array.isArray(json.days)),
+    });
 
     const parseCoord = (val, limit) => {
       const n = Number(val);
@@ -1997,64 +1959,16 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
     };
 
     const ai = new GoogleGenAI({ apiKey: geminiApiKey });
-    let parsed = null;
-    let modelUsed = "";
-    let lastError = null;
-
-    // 1차: Google Search Grounding으로 실제 주소·거리(1.5km)·주차 요금 검증
-    for (const modelName of GEMINI_MODELS) {
-      try {
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: {
-            tools: [{ googleSearch: {} }],
-            temperature: 0.2,
-          },
-        });
-        const candidateJson = extractJsonFromText(response.text);
-        if (!candidateJson || !Array.isArray(candidateJson.recommendations)) {
-          throw new Error("숙소 추천 JSON에 recommendations 배열이 없습니다.");
-        }
-        parsed = candidateJson;
-        modelUsed = modelName;
-        break;
-      } catch (err) {
-        console.warn(`[Hotel AI Grounding] 모델 ${modelName} 호출 실패:`, err.message);
-        lastError = err;
-      }
-    }
-
-    // 2차 폴백: 일반 구조화 JSON 호출
-    if (!parsed) {
-      for (const modelName of GEMINI_MODELS) {
-        try {
-          const response = await ai.models.generateContent({
-            model: modelName,
-            contents: prompt,
-            config: {
-              responseMimeType: "application/json",
-              responseSchema,
-              temperature: 0.2,
-            },
-          });
-          const candidateJson = extractJsonFromText(response.text);
-          if (!candidateJson || !Array.isArray(candidateJson.recommendations)) {
-            throw new Error("숙소 추천 JSON에 recommendations 배열이 없습니다.");
-          }
-          parsed = candidateJson;
-          modelUsed = modelName;
-          break;
-        } catch (err) {
-          console.warn(`[Hotel AI Fallback] 모델 ${modelName} 호출 실패:`, err.message);
-          lastError = err;
-        }
-      }
-    }
-
-    if (!parsed) {
-      throw lastError || new Error("AI 숙소 추천 분석에 실패했습니다.");
-    }
+    const { parsed, modelUsed } = await generateJsonWithGeminiModels(ai, {
+      models: ITINERARY_MODELS,
+      contents: prompt,
+      useSearchTool: true,
+      responseSchema,
+      temperature: 0.2,
+      timeoutMs: 90000,
+      logTag: "Hotel AI",
+      validate: (json) => Boolean(json && Array.isArray(json.recommendations)),
+    });
 
     const candidateMap = new Map(candidates.map((c) => [c.id, c]));
     const usedIds = new Set();
@@ -2258,7 +2172,7 @@ ${JSON.stringify(daySummaries, null, 2)}
     required: ["mainTitle", "subTitle", "days", "highlightCards", "travelTips"],
   };
 
-  for (const modelName of GEMINI_MODELS) {
+  for (const modelName of ITINERARY_MODELS) {
     try {
       console.log(`[Art Director AI] 1단계 레이아웃 설계 시도: ${modelName}`);
       const response = await ai.models.generateContent({
@@ -2268,6 +2182,7 @@ ${JSON.stringify(daySummaries, null, 2)}
           responseMimeType: "application/json",
           responseSchema,
           temperature: 0.25,
+          thinkingConfig: { thinkingLevel: resolveGeminiThinkingLevel(modelName) },
         },
       });
       const parsed = extractJsonFromText(response.text);
@@ -2740,38 +2655,15 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
     };
 
     const ai = new GoogleGenAI({ apiKey: geminiApiKey });
-    let parsed = null;
-    let modelUsed = "";
-    let lastError = null;
-
-    for (const modelName of GEMINI_MODELS) {
-      try {
-        console.log(`[Hotel Screenshot AI] 분석 시도: ${modelName} (${validImages.length}장, ${targetCity || "지역 미지정"})`);
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents: [{ text: prompt }, ...validImages],
-          config: {
-            responseMimeType: "application/json",
-            responseSchema,
-            temperature: 0.2,
-          },
-        });
-        const candidateJson = extractJsonFromText(response.text);
-        if (!candidateJson || !Array.isArray(candidateJson.recommendations)) {
-          throw new Error("숙소 스크린샷 분석 응답에 recommendations 배열이 없습니다.");
-        }
-        parsed = candidateJson;
-        modelUsed = modelName;
-        break;
-      } catch (err) {
-        console.warn(`[Hotel Screenshot AI] 모델 ${modelName} 실패:`, err.message);
-        lastError = err;
-      }
-    }
-
-    if (!parsed) {
-      throw lastError || new Error("숙소 스크린샷 AI 분석에 실패했습니다.");
-    }
+    const { parsed, modelUsed } = await generateJsonWithGeminiModels(ai, {
+      models: ITINERARY_MODELS,
+      contents: [{ text: prompt }, ...validImages],
+      responseSchema,
+      temperature: 0.2,
+      timeoutMs: 75000,
+      logTag: "Hotel Screenshot AI",
+      validate: (json) => Boolean(json && Array.isArray(json.recommendations)),
+    });
 
     const seen = new Set();
     const recommendations = [];
@@ -3074,10 +2966,15 @@ function normalizeScheduleItem(it, idx, parseCoordFn) {
 
   const rawAdmDigits = String(it?.estimatedAdmissionPerPersonKRW ?? "").replace(/[^0-9]/g, "");
   const parsedAdmission = parseInt(rawAdmDigits, 10) || 0;
-  const estimatedAdmissionPerPersonKRW =
-    parsedAdmission > 0 ? Math.max(1000, Math.round(parsedAdmission / 1000) * 1000) : 0;
   const admissionFacilityName = String(it?.admissionFacilityName || "").trim();
   const admissionNote = String(it?.admissionNote || "").trim();
+  const isFreeAdmissionNote =
+    /(?:무료\s*입장|입장\s*무료|무료\s*관람|무료\s*개방)/.test(admissionNote) &&
+    !/전망대|유료|엔|원/.test(admissionNote.replace(/무료\s*입장|입장\s*무료/g, ""));
+  const estimatedAdmissionPerPersonKRW =
+    !isFreeAdmissionNote && parsedAdmission > 0
+      ? Math.max(1000, Math.round(parsedAdmission / 1000) * 1000)
+      : 0;
 
   const firstRestCost = restaurantOptions[0]?.estimatedCostPerPersonKRW || 0;
   const itemPaymentType = normalizePaymentType(it.paymentType || restaurantOptions[0]?.paymentType);
@@ -3575,7 +3472,7 @@ ${originalLines}
 1. **고정 항목 유지**: 확정 숙소 체크인/체크아웃/복귀와 점심·저녁 식당 동선은 가능한 한 그대로 유지하세요. (식사 일정의 restaurantOptions 1~3순위도 필요 시 그대로 유지 또는 실내 접근성 좋은 대안으로 제공)
 2. **야외 일정 → 실내 대체**: 야외 산책·전망대·해변·야외 공원·야외 시장 등 비 맞기 쉬운 일정만 인근의 **실내 박물관·미술관·아쿠아리움·복합쇼핑몰·실내 온천·전망 좋은 로컬 카페** 등으로 대체하세요.
 3. **실시간 영업 검증**: 해당 요일(${weekday}) 정기휴무가 아닌 실제 영업 중인 실내 장소만 고르세요.
-4. **필수 필드**: 각 항목에 time, place, memo(변경 사유 및 실내 팁 포함), hoursInfo, visitStatus, paymentType(cash_only|cash_preferred|card_ok), estimatedCashPerPersonKRW, estimatedAdmissionPerPersonKRW(성인 1인 입장료 원화 정수, 무료·식사는 0), admissionNote("1인 약 15,000원" / "무료 입장" / 식사는 ""), transitFromPrev, lat, lng, restaurantOptions를 모두 포함하세요. (현금 전용/권장 실내 유료 시설이면 estimatedCashPerPersonKRW에 입장료 금액을 반드시 포함하세요.)
+4. **필수 필드**: 각 항목에 time, place, memo(변경 사유 및 실내 팁 포함), hoursInfo, visitStatus, paymentType(cash_only|cash_preferred|card_ok), estimatedCashPerPersonKRW, estimatedAdmissionPerPersonKRW(성인 1인 입장료 원화 정수, 무료·식사는 0), admissionFacilityName(복합 무료 공원+유료 시설일 때 유료 시설명만, 그 외 ""), admissionNote("1인 약 15,000원" / "무료 입장" / 식사는 ""), transitFromPrev, lat, lng, restaurantOptions를 모두 포함하세요. (현금 전용/권장 실내 유료 시설이면 estimatedCashPerPersonKRW에 입장료 금액을 반드시 포함하세요.)
 
 JSON 형식으로만 반환:
 {
@@ -3584,57 +3481,15 @@ JSON 형식으로만 반환:
 }`;
 
     const ai = new GoogleGenAI({ apiKey: geminiApiKey });
-    let parsed = null;
-    let modelUsed = "";
-    let lastError = null;
-
-    for (const modelName of GEMINI_MODELS) {
-      try {
-        const resp = await ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: {
-            tools: [{ googleSearch: {} }],
-            temperature: 0.3,
-          },
-        });
-        const json = extractJsonFromText(resp.text);
-        if (json && Array.isArray(json.items) && json.items.length > 0) {
-          parsed = json;
-          modelUsed = modelName;
-          break;
-        }
-      } catch (err) {
-        lastError = err;
-      }
-    }
-
-    if (!parsed) {
-      for (const modelName of GEMINI_MODELS) {
-        try {
-          const resp = await ai.models.generateContent({
-            model: modelName,
-            contents: prompt,
-            config: {
-              responseMimeType: "application/json",
-              temperature: 0.3,
-            },
-          });
-          const json = extractJsonFromText(resp.text);
-          if (json && Array.isArray(json.items) && json.items.length > 0) {
-            parsed = json;
-            modelUsed = modelName;
-            break;
-          }
-        } catch (err) {
-          lastError = err;
-        }
-      }
-    }
-
-    if (!parsed) {
-      throw lastError || new Error("우천 플랜 B 코스 생성에 실패했습니다.");
-    }
+    const { parsed, modelUsed } = await generateJsonWithGeminiModels(ai, {
+      models: ITINERARY_MODELS,
+      contents: prompt,
+      useSearchTool: true,
+      temperature: 0.3,
+      timeoutMs: 90000,
+      logTag: "Rainy PlanB AI",
+      validate: (json) => Boolean(json && Array.isArray(json.items) && json.items.length > 0),
+    });
 
     const normalizedItems = parsed.items
       .map((it, idx) => normalizeScheduleItem(it, idx))
@@ -3691,7 +3546,7 @@ app.post("/api/recommend-rental-cars", async (req, res) => {
 
     const luggageRuleText =
       safeAdults >= 3
-        ? `\n- **[수하물 적재 필수 조건 — 성인 ${safeAdults}명]**: 성인 3~4명 이상과 대형 캐리어(${safeAdults}개) 적재를 고려해 3열 접이식 소형 미니밴(**토요타 시엔타(Sienta)**, 혼다 프리드, 경차·소형 해치백 등)은 적재 불가하므로 **추천에서 완전히 제외**하세요. 반드시 수하물 적재가 가능한 **중형 SUV(토요타 RAV4, 코롤라 크로스, 쏘렌토/싼타페급)** 이상 또는 **정식 미니밴(토요타 노아(Noah)·복시(Voxy)·닛산 세레나(Serena), 카니발급)**만 추천하세요.`
+        ? `\n- **[수하물 적재 필수 조건 — 성인 ${safeAdults}명]**: 성인 3~4명 이상과 대형 캐리어(${safeAdults}개) 적재를 고려해 **소형·준중형 SUV(토요타 코롤라 크로스, 야리스 크로스, 혼다 베젤 등)** 및 **3열 접이식 소형 미니밴(토요타 시엔타(Sienta), 혼다 프리드 등), 경차·소형 해치백**은 적재 불가하므로 **추천에서 완전히 제외**하세요. 반드시 수하물 적재가 가능한 **중형급 이상 SUV(토요타 RAV4, 해리어(Harrier), 마쓰다 CX-5, 쏘렌토/싼타페급)** 또는 **정식 미니밴(토요타 노아(Noah)·복시(Voxy)·닛산 세레나(Serena), 카니발급)**만 추천하세요.`
         : "";
 
     const prompt = `당신은 ${isDomestic ? "대한민국 국내" : "해외"} 렌트카 전문 컨시어지입니다.
@@ -3800,58 +3655,16 @@ JSON 형식으로만 응답:
     };
 
     const ai = new GoogleGenAI({ apiKey: geminiApiKey });
-    let parsed = null;
-    let modelUsed = "";
-    let lastError = null;
-
-    for (const modelName of GEMINI_MODELS) {
-      try {
-        const resp = await ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: {
-            tools: [{ googleSearch: {} }],
-            temperature: 0.3,
-          },
-        });
-        const json = extractJsonFromText(resp.text);
-        if (json && Array.isArray(json.recommendations) && json.recommendations.length > 0) {
-          parsed = json;
-          modelUsed = modelName;
-          break;
-        }
-      } catch (err) {
-        lastError = err;
-      }
-    }
-
-    if (!parsed) {
-      for (const modelName of GEMINI_MODELS) {
-        try {
-          const resp = await ai.models.generateContent({
-            model: modelName,
-            contents: prompt,
-            config: {
-              responseMimeType: "application/json",
-              responseSchema,
-              temperature: 0.3,
-            },
-          });
-          const json = extractJsonFromText(resp.text);
-          if (json && Array.isArray(json.recommendations) && json.recommendations.length > 0) {
-            parsed = json;
-            modelUsed = modelName;
-            break;
-          }
-        } catch (err) {
-          lastError = err;
-        }
-      }
-    }
-
-    if (!parsed) {
-      throw lastError || new Error("AI 맞춤 렌트카 추천 생성에 실패했습니다.");
-    }
+    const { parsed, modelUsed } = await generateJsonWithGeminiModels(ai, {
+      models: ITINERARY_MODELS,
+      contents: prompt,
+      useSearchTool: true,
+      responseSchema,
+      temperature: 0.3,
+      timeoutMs: 90000,
+      logTag: "Rental AI",
+      validate: (json) => Boolean(json && Array.isArray(json.recommendations) && json.recommendations.length > 0),
+    });
 
     const sanitizeRentalUrl = (rawUrl, fallbackUrl) => {
       const str = String(rawUrl || "").trim();
