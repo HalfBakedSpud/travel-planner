@@ -12,7 +12,7 @@
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     crossorigin=""
   >
-  <link rel="stylesheet" href="./styles.css?v=32">
+  <link rel="stylesheet" href="./styles.css?v=33">
 </head>
 <body>
   <div class="app-shell">
@@ -1174,6 +1174,9 @@
             </div>
           </div>
           <div class="itinerary-header-actions">
+            <button type="button" class="btn-ghost btn-sm is-lodging-sync" id="reverifyLodgingRouteBtn" hidden>
+              🏨 확정 숙소 기준 동선 재검증
+            </button>
             <button type="button" class="btn-ghost btn-sm" id="openRainyPlanBBtn" hidden>
               ☔ 우천 플랜 B 제안
             </button>
@@ -2009,8 +2012,8 @@
   <div class="app-toast" id="appToast" hidden role="status" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="./holidays.js?v=32"></script>
-  <script src="./airports.js?v=32"></script>
-  <script src="./app.js?v=32"></script>
+  <script src="./holidays.js?v=33"></script>
+  <script src="./airports.js?v=33"></script>
+  <script src="./app.js?v=33"></script>
 </body>
 </html>

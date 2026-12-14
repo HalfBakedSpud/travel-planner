@@ -600,6 +600,7 @@
     addWeatherPackingBtn: document.getElementById("addWeatherPackingBtn"),
     activeDayWeatherBadge: document.getElementById("activeDayWeatherBadge"),
     openRainyPlanBBtn: document.getElementById("openRainyPlanBBtn"),
+    reverifyLodgingRouteBtn: document.getElementById("reverifyLodgingRouteBtn"),
 
     rainyPlanBModal: document.getElementById("rainyPlanBModal"),
     closeRainyPlanBModalBtn: document.getElementById("closeRainyPlanBModalBtn"),
@@ -1737,6 +1738,7 @@
       el.activeDaySubtitle.textContent = "출발일과 도착일을 선택해 주세요";
       el.activeDayWeatherBadge.hidden = true;
       el.openRainyPlanBBtn.hidden = true;
+      if (el.reverifyLodgingRouteBtn) el.reverifyLodgingRouteBtn.hidden = true;
       el.dayScheduleCount.hidden = true;
       el.toggleScheduleFormBtn.hidden = true;
       el.scheduleForm.hidden = true;
@@ -1783,6 +1785,17 @@
 
     el.dayScheduleCount.textContent = `${items.length}개 일정`;
     el.scheduleList.innerHTML = "";
+
+    const hasConfirmedHotel = Boolean(
+      state.hotels?.confirmedByKey?.all?.name ||
+        Object.values(state.hotels?.confirmedByKey || {}).some((h) => h && h.name)
+    );
+    const hasAnySchedule = Object.values(state.schedulesByDay || {}).some(
+      (arr) => Array.isArray(arr) && arr.length > 0
+    );
+    if (el.reverifyLodgingRouteBtn) {
+      el.reverifyLodgingRouteBtn.hidden = !(hasConfirmedHotel && hasAnySchedule);
+    }
 
     if (items.length === 0) {
       el.openRainyPlanBBtn.hidden = true;
@@ -3182,8 +3195,12 @@
   }
 
   function buildHotelSearchUrl(provider, city, checkIn, checkOut, adults, concept) {
-    const qCity = encodeURIComponent(city);
-    const qWithConcept = encodeURIComponent(concept ? `${city} ${concept}` : city);
+    const cleanCity = String(city || "")
+      .replace(/[·,/|()]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const qCity = encodeURIComponent(cleanCity);
+    const qWithConcept = encodeURIComponent(concept ? `${cleanCity} ${concept}` : cleanCity);
     if (provider === "google") {
       return `https://www.google.com/travel/hotels/${qCity}?q=${qWithConcept}&checkin=${checkIn}&checkout=${checkOut}&adults=${adults}&hl=ko&curr=KRW`;
     }
@@ -3243,14 +3260,107 @@
     el.hotelResultsToggleBtn.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
   }
 
+  function syncConfirmedHotelToSchedules(nightKey, hotelName, areaHint = "") {
+    const trimmedName = String(hotelName || "").trim();
+    if (!trimmedName) return 0;
+
+    const totalDays = getTotalDays();
+    const totalNights = Math.max(0, totalDays - 1);
+    if (totalNights < 1) return 0;
+
+    const targetNights = [];
+    if (nightKey === "all") {
+      for (let n = 1; n <= totalNights; n += 1) targetNights.push(n);
+    } else {
+      const parsed = Number(nightKey);
+      if (Number.isInteger(parsed) && parsed >= 1 && parsed <= totalNights) {
+        targetNights.push(parsed);
+      }
+    }
+    if (targetNights.length === 0) return 0;
+
+    const isPlaceholderPlace = (placeText) => {
+      const text = String(placeText || "").trim();
+      return /^\[추천\s*거점\]/.test(text) || /인근\s*숙소/.test(text);
+    };
+
+    const replacePlaceholderPlace = (placeText) => {
+      const raw = String(placeText || "").trim();
+      let replaced = raw
+        .replace(/^\[추천\s*거점\]\s*.*?(?:인근\s*숙소|추천\s*숙소)\s*/, `${trimmedName} `)
+        .replace(/^\[추천\s*거점\]\s*/, `${trimmedName} `)
+        .trim();
+      if (replaced === raw && areaHint) {
+        const escaped = String(areaHint).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        replaced = raw.replace(new RegExp(`${escaped}\\s*(?:인근\\s*숙소|숙소)`), trimmedName).trim();
+      }
+      if (replaced === raw && /인근\s*숙소/.test(raw)) {
+        replaced = raw.replace(/^.*?인근\s*숙소\s*/, `${trimmedName} `).trim();
+      }
+      return replaced || trimmedName;
+    };
+
+    const matchesItemAreaOrRole = (item, idx, role) => {
+      if (!isPlaceholderPlace(item.place)) return false;
+      const timeHour = Number((String(item.time || "").match(/^(\d{1,2}):/) || [])[1]);
+      const isMorningTime = Number.isFinite(timeHour) && timeHour < 13;
+      const isExplicitEveningOrStay = /체크인|복귀|석식/.test(item.place);
+      const isMorningCheckout =
+        /체크아웃|출발/.test(item.place) ||
+        (!isExplicitEveningOrStay && (idx === 0 || isMorningTime));
+      if (role === "stay_day") {
+        return !isMorningCheckout || isExplicitEveningOrStay;
+      }
+      return isMorningCheckout;
+    };
+
+    let updatedCount = 0;
+    const applyUpdate = (item) => {
+      const nextPlace = replacePlaceholderPlace(item.place);
+      if (nextPlace !== item.place) {
+        item.place = nextPlace;
+        // 거점 중심 좌표를 지워 지도·구글지도 링크가 실제 확정 숙소명으로 갱신되게 처리
+        item.lat = null;
+        item.lng = null;
+        if (/추천\s*거점|선정·확정\s*예정|선택·확정\s*예정/.test(String(item.memo || ""))) {
+          item.memo = `확정 숙소 반영 (${trimmedName})`;
+        }
+        updatedCount += 1;
+      }
+    };
+
+    targetNights.forEach((nightNum) => {
+      const stayItems = state.schedulesByDay?.[String(nightNum)];
+      if (Array.isArray(stayItems)) {
+        stayItems.forEach((item, idx) => {
+          if (nightKey === "all" || matchesItemAreaOrRole(item, idx, "stay_day")) {
+            if (isPlaceholderPlace(item.place)) applyUpdate(item);
+          }
+        });
+      }
+
+      const nextDayItems = state.schedulesByDay?.[String(nightNum + 1)];
+      if (Array.isArray(nextDayItems)) {
+        nextDayItems.forEach((item, idx) => {
+          if (nightKey === "all" || matchesItemAreaOrRole(item, idx, "next_morning")) {
+            if (isPlaceholderPlace(item.place)) applyUpdate(item);
+          }
+        });
+      }
+    });
+
+    return updatedCount;
+  }
+
   function selectRecommendedHotel(slot, rec) {
     const priceVal =
       rec.totalPrice !== null && rec.totalPrice !== undefined && !Number.isNaN(Number(rec.totalPrice))
         ? Math.round(Number(rec.totalPrice))
         : null;
 
+    const hotelName = rec.name || "";
     state.hotels.confirmedByKey[slot.key] = {
-      name: rec.name || "",
+      name: hotelName,
       price: priceVal,
       parkingLabel: rec.parkingLabel || "주차 확인 필요",
       rating: rec.rating,
@@ -3262,16 +3372,26 @@
     isEditingHotel = false;
 
     if (priceVal !== null) {
-      syncHotelExpense(slot.key, slot.label, rec.name || "", priceVal);
+      syncHotelExpense(slot.key, slot.label, hotelName, priceVal);
     }
+
+    const syncedScheduleCount = syncConfirmedHotelToSchedules(
+      slot.key,
+      hotelName,
+      getLocationForNightKey(slot.key)
+    );
 
     setHotelResultsCollapsed(slot.key, true);
     showHint(el.hotelConfirmHint, "");
     saveState();
     renderHotels();
     renderAiItineraryPanel();
+    renderSchedules();
     renderExpenses();
     el.confirmedHotelBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    if (syncedScheduleCount > 0) {
+      showToast(`확정 숙소("${hotelName}")가 일정표 ${syncedScheduleCount}곳에 자동 반영되었습니다.`);
+    }
   }
 
   function renderHotelRecommendationsForSlot(slot) {
@@ -3317,7 +3437,19 @@
 
       badgesDiv.appendChild(rankBadge);
       badgesDiv.appendChild(scoreBadge);
+      if (rec.distanceFromBase) {
+        const distBadge = document.createElement("span");
+        distBadge.className = "hotel-distance-badge";
+        distBadge.textContent = `📍 ${rec.distanceFromBase}`;
+        badgesDiv.appendChild(distBadge);
+      }
       badgesDiv.appendChild(parkingBadge);
+      if (rec.parkingNote && rec.parkingNote !== rec.parkingLabel) {
+        const pNoteBadge = document.createElement("span");
+        pNoteBadge.className = "hotel-parking-note-badge";
+        pNoteBadge.textContent = rec.parkingNote;
+        badgesDiv.appendChild(pNoteBadge);
+      }
       badgesDiv.appendChild(nameStrong);
 
       if (rec.rating) {
@@ -5702,10 +5834,20 @@
       syncHotelExpense(activeSlot.key, activeSlot.label, name, parsedPrice);
     }
 
+    const syncedScheduleCount = syncConfirmedHotelToSchedules(
+      activeSlot.key,
+      name,
+      getLocationForNightKey(activeSlot.key)
+    );
+
     saveState();
     renderHotels();
     renderAiItineraryPanel();
+    renderSchedules();
     renderExpenses();
+    if (syncedScheduleCount > 0) {
+      showToast(`확정 숙소("${name}")가 일정표 ${syncedScheduleCount}곳에 자동 반영되었습니다.`);
+    }
   });
 
   el.editConfirmedHotelBtn.addEventListener("click", () => {
@@ -5732,6 +5874,7 @@
     saveState();
     renderHotels();
     renderAiItineraryPanel();
+    renderSchedules();
     renderExpenses();
   });
 
@@ -5794,7 +5937,7 @@
     saveState();
   });
 
-  el.generateItineraryBtn.addEventListener("click", async () => {
+  async function runItineraryGeneration({ reverifyLodging = false } = {}) {
     showHint(el.aiItineraryError, "");
 
     const start = parseLocalDate(state.startDate);
@@ -5808,6 +5951,11 @@
     const destination = (state.aiItinerary.city || getDefaultBaseCity() || "").trim();
     if (!destination) {
       showHint(el.aiItineraryError, "여행지 도시명을 입력해 주세요. (예: 삿포로, 오사카)");
+      if (el.aiItineraryBody.hidden) {
+        el.aiItineraryBody.hidden = false;
+        el.aiItineraryToggleBtn.setAttribute("aria-expanded", "true");
+        el.aiItineraryChevron.textContent = "접기 ▲";
+      }
       el.aiItineraryCity.focus();
       return;
     }
@@ -5864,14 +6012,40 @@
       ? (state.domesticTransport.confirmed ? state.domesticTransport.inbound : "")
       : (state.flight.confirmed ? state.flight.inboundTime : "");
 
+    const existingDaysPayload = reverifyLodging
+      ? Array.from({ length: totalDays }, (_, idx) => {
+          const dayNum = idx + 1;
+          const items = Array.isArray(state.schedulesByDay?.[String(dayNum)])
+            ? state.schedulesByDay[String(dayNum)]
+            : [];
+          return {
+            day: dayNum,
+            items: items.map((it) => ({
+              time: it.time || "",
+              place: it.place || "",
+              memo: it.memo || "",
+            })),
+          };
+        })
+      : [];
+
+    if (reverifyLodging && el.aiItineraryBody.hidden) {
+      el.aiItineraryBody.hidden = false;
+      el.aiItineraryToggleBtn.setAttribute("aria-expanded", "true");
+      el.aiItineraryChevron.textContent = "접기 ▲";
+    }
+
     el.generateItineraryBtn.disabled = true;
-    el.generateItineraryBtnText.textContent = "실시간 영업 검증 및 AI 일정 생성 중...";
+    if (el.reverifyLodgingRouteBtn) el.reverifyLodgingRouteBtn.disabled = true;
+    el.generateItineraryBtnText.textContent = reverifyLodging
+      ? "확정 숙소 기준으로 이동 동선·시간 재검증 중..."
+      : "실시간 영업 검증 및 AI 일정 생성 중...";
     el.itineraryLoadingBox.hidden = false;
 
     try {
       const response = await fetch("/api/generate-itinerary", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: buildApiAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           travelMode: currentMode,
           destination,
@@ -5892,6 +6066,8 @@
           nightLocations,
           hasConfirmedRental: Boolean(state.rentalCar?.confirmed),
           extraRequest: (state.aiItinerary.extraRequest || "").trim(),
+          reverifyConfirmedLodging: Boolean(reverifyLodging),
+          existingDays: existingDaysPayload,
         }),
       });
 
@@ -5900,12 +6076,14 @@
         throw new Error(data.error || "AI 여행 일정 생성에 실패했습니다.");
       }
 
-      const hasExistingSchedules = Object.values(state.schedulesByDay || {}).some(
-        (arr) => Array.isArray(arr) && arr.length > 0
-      );
-      if (hasExistingSchedules) {
-        const confirmOverwrite = window.confirm("기존 일정을 지우고 AI 추천 일정으로 새로 채울까요?");
-        if (!confirmOverwrite) return;
+      if (!reverifyLodging) {
+        const hasExistingSchedules = Object.values(state.schedulesByDay || {}).some(
+          (arr) => Array.isArray(arr) && arr.length > 0
+        );
+        if (hasExistingSchedules) {
+          const confirmOverwrite = window.confirm("기존 일정을 지우고 AI 추천 일정으로 새로 채울까요?");
+          if (!confirmOverwrite) return;
+        }
       }
 
       if (!state.title.trim() && data.recommendedTitle) {
@@ -5953,11 +6131,13 @@
         });
       });
       state.schedulesByDay = nextSchedules;
-      state.activeDay = 1;
+      if (!reverifyLodging) {
+        state.activeDay = 1;
+      }
       syncAllMealExpensesFromItinerary({ replaceExistingMealExpenses: true });
       syncAllAdmissionExpensesFromItinerary({ replaceExistingAdmissionExpenses: true });
 
-      if (el.aiIncludePackingCheckbox.checked && Array.isArray(data.packingList) && data.packingList.length > 0) {
+      if (!reverifyLodging && el.aiIncludePackingCheckbox.checked && Array.isArray(data.packingList) && data.packingList.length > 0) {
         data.packingList.forEach((itemText) => {
           addChecklistItem(itemText, { allowAlert: false });
         });
@@ -5970,6 +6150,9 @@
       el.aiItineraryBody.hidden = true;
       el.aiItineraryToggleBtn.setAttribute("aria-expanded", "false");
       el.aiItineraryChevron.textContent = "펼치기 ▼";
+      if (reverifyLodging) {
+        showToast("확정된 숙소 실제 위치 기준으로 이동 시간과 동선이 재검증되었습니다!");
+      }
     } catch (err) {
       const msg =
         err && err.message === "Failed to fetch"
@@ -5978,10 +6161,21 @@
       showHint(el.aiItineraryError, msg);
     } finally {
       el.generateItineraryBtn.disabled = false;
+      if (el.reverifyLodgingRouteBtn) el.reverifyLodgingRouteBtn.disabled = false;
       el.generateItineraryBtnText.textContent = "AI 여행 플랜 생성하기";
       el.itineraryLoadingBox.hidden = true;
     }
+  }
+
+  el.generateItineraryBtn.addEventListener("click", () => {
+    runItineraryGeneration({ reverifyLodging: false });
   });
+
+  if (el.reverifyLodgingRouteBtn) {
+    el.reverifyLodgingRouteBtn.addEventListener("click", () => {
+      runItineraryGeneration({ reverifyLodging: true });
+    });
+  }
 
   // ==========================================================
   // 국내여행 전용: 이동수단 조회·확정 및 시간표 스크린샷 비교

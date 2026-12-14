@@ -1174,6 +1174,8 @@ app.post("/api/generate-itinerary", async (req, res) => {
       nightLocations = [],
       hasConfirmedRental = false,
       extraRequest = "",
+      reverifyConfirmedLodging = false,
+      existingDays = [],
     } = req.body || {};
 
     const isDomestic = travelMode === "domestic";
@@ -1207,6 +1209,23 @@ app.post("/api/generate-itinerary", async (req, res) => {
     const lodgingStyleText = lodgingStyleMap[lodgingMoveStyle] || lodgingStyleMap.auto;
 
     const confirmedHotelList = Array.isArray(confirmedHotels) ? confirmedHotels : [];
+    const confirmedNightSet = new Set();
+    if (confirmedHotelList.some((h) => h.night === "all" && String(h.name || "").trim())) {
+      for (let n = 1; n <= totalNights; n += 1) confirmedNightSet.add(n);
+    } else {
+      confirmedHotelList.forEach((h) => {
+        const n = Number(h.night);
+        if (Number.isInteger(n) && n >= 1 && n <= totalNights && String(h.name || "").trim()) {
+          confirmedNightSet.add(n);
+        }
+      });
+    }
+    const unconfirmedNightList = [];
+    for (let n = 1; n <= totalNights; n += 1) {
+      if (!confirmedNightSet.has(n)) unconfirmedNightList.push(n);
+    }
+    const unconfirmedNightsLabel = unconfirmedNightList.map((n) => `${n}박 차`).join(", ");
+
     const confirmedHotelLines = confirmedHotelList.length > 0
       ? confirmedHotelList
           .map((h) => `- ${h.night === "all" ? "전체 박" : `${h.night}박 차`}: [확정 숙소] "${h.name}"${h.area ? ` (사용자 참고 지역: ${h.area})` : ""}`)
@@ -1288,6 +1307,25 @@ app.post("/api/generate-itinerary", async (req, res) => {
       ? `\n   - 국내 여행지(강릉·속초·양양, 경주, 부산, 여수, 전주, 제주, 태안·서산 등)의 실제 지리적 거리와 도로·대중교통 동선을 반영하고, 권역이 넓으면 박수별 숙박 지역 이동(recommendedLodgingByNight)도 적극 제안하세요.${isCarTransport ? "\n   - 이동수단이 자차/렌터카이므로 각 장소의 memo에 현실적인 주차 팁(전용 주차장·공영주차장·주차 난이도 등)을 꼭 포함하세요." : ""}`
       : "";
 
+    const unconfirmedLodgingRule = unconfirmedNightList.length > 0
+      ? `\n   - **[미확정 박 숙소 임의 작명 금지 — 필수 엄수]**: 아직 숙소가 확정되지 않은 박(${unconfirmedNightsLabel})에 대해서는 본문 Day 일정의 체크인·숙소 복귀·다음 날 아침 체크아웃 \`place\`에 실제 호텔 브랜드명이나 가상의 숙소명을 절대 지어내지 마세요! 대신 반드시 **\`[추천 거점] {recommendedLodgingByNight에 배정한 해당 박의 area} 인근 숙소\`** 형식(예: \`[추천 거점] 삿포로역·스스키노 인근 숙소\`, \`[추천 거점] 조잔케이 온천 인근 숙소\`)으로만 표기하고, \`memo\`에 "추천 거점 인근 숙소 선택·확정 예정"을 적으며, 해당 거점 중심부 실제 좌표(\`lat\`, \`lng\`) 기준으로 주변 관광지·식당과의 이동 시간(\`transitFromPrev\`)을 계산하세요.`
+      : "";
+
+    const compactExistingDays = Boolean(reverifyConfirmedLodging) && Array.isArray(existingDays) && existingDays.length > 0
+      ? existingDays.map((d) => ({
+          day: d.day,
+          items: (Array.isArray(d.items) ? d.items : []).map((it) => ({
+            time: it.time || "",
+            place: it.place || "",
+            memo: it.memo || "",
+          })),
+        }))
+      : null;
+
+    const reverifyInstruction = compactExistingDays
+      ? `\n[확정 숙소 기준 동선·이동시간 재검증 모드 — 최우선]\n- 사용자가 확정 숙소를 등록해 동선 재검증을 요청했습니다. 아래 기존 일정의 핵심 관광지·식당 구성을 최대한 유지하되:\n  1) \`[추천 거점] ... 인근 숙소\` 또는 이전 숙소 항목을 위 [확정된 숙소 현황]의 실제 호텔명으로 교체하세요.\n  2) Google 검색으로 확정 호텔의 실제 주소·위치를 확인해, 앞뒤 일정의 이동 수단·소요 시간(\`transitFromPrev\`), 방문 시각(\`time\`), \`lat\`/\`lng\`를 확정 숙소 실제 위치 기준으로 현실적으로 재계산하세요.\n  3) 연박 확정 구간은 중간 날짜 체크아웃·재체크인이 없도록 정리하세요.\n- 기존 일정 참고:\n${JSON.stringify(compactExistingDays)}\n`
+      : "";
+
     const prompt = `당신은 실시간 영업 정보와 광역 동선·숙박 위치 최적화에 능숙한 전문 한국어 여행 플래너입니다.
 Google 검색(꼭 필요한 핵심 명소·식당 휴무일·숙소 위치·입장료 확인 위주로 3~5회 이내 묶음 검색 권장)을 활용해 실제 영업 여부, 정기휴무일, 영업시간, 계절별 개방 여부, 그리고 **숙소와 관광지 간 실제 이동 거리/소요 시간**을 검증한 뒤 아래 여행 조건에 맞는 일차별 여행 일정과 박수별 최적 숙박 지역을 간결한 JSON으로 작성해 주세요.
 
@@ -1307,7 +1345,7 @@ ${confirmedHotelLines}${consecutiveStayNoteText}
 ${nightLocationLines}
 ${flightContext}
 - 추가 요청사항: ${String(extraRequest || "").trim() || "없음"}
-
+${reverifyInstruction}
 [필수 검증 및 작성 규칙]
 1. [폐업·휴무·시간대 검증 및 웨이팅 반영]:
 ${verificationSourceRule}
@@ -1320,13 +1358,13 @@ ${verificationSourceRule}
    - **실제 도보 15분(약 1.1km) 이상 거리를 도보 6~8분으로 왜곡하지 말고**, 실제 거리 기준에 맞춰 \`🚇 지하철/전철\`, \`🚌 버스\`, \`🚕 택시\`, \`🚗 자차\` 등 현실적인 이동 수단과 소요 시간을 표기하세요.
    - 여행지(${dest})의 실제 지리적 거리와 이동 시간을 계산해, 당일 왕복이 비효율적인 권역은 숙소 이동 방식(${lodgingMoveStyle})과 이동수단(${transport})을 고려해 숙소 이동 동선을 적극적으로 설계하세요.${domesticExtraRule}
    - 이미 확정된 숙소가 있는 박은 해당 숙소 위치를 절대 변경하지 말고 고정 거점으로 삼아 앞뒤 동선을 맞추세요.
-3. [일정표 내 체크인·복귀·연박 처리]:
+3. [일정표 내 체크인·복귀·연박·미확정 거점 처리]:
    - **동일한 숙소에서 연속으로 숙박하는 연박 일정(1박 차·2박 차 동일 숙소 등)의 중간 날짜에는 '체크아웃 및 짐 적재'와 '재체크인' 일정을 절대 생성하지 마세요.** 연박 중간 날은 오전 "[숙소명] 출발" 또는 바로 첫 일정으로 시작하고, 밤에 "[숙소명] 복귀 및 휴식"만 표기하세요.
    - 숙소가 실제로 다른 호텔/지역으로 바뀌는 날에만:
      * 오전: "[이전 숙소명] 체크아웃 및 짐 이동" (메모에 ${isCarTransport ? "차량 적재 및 이동·주차 팁" : "역 코인로커 또는 숙소 짐 보관 서비스 활용 팁"} 기재)
      * 오후(15:00~16:00 전후): "[새 숙소명] 체크인 및 휴식"
      * 밤(20:30~22:00 전후): "[새 숙소명] 복귀 및 휴식"
-   - 마지막 귀국 날(Day ${totalDays})은 전날 밤(${totalNights}박 차) 묵은 숙소에서 출발해 위 [귀국일 역산 강제] 마감 시각을 지키는 현실적인 공항 이동 일정으로 마무리하세요.
+   - 마지막 귀국 날(Day ${totalDays})은 전날 밤(${totalNights}박 차) 묵은 숙소에서 출발해 위 [귀국일 역산 강제] 마감 시각을 지키는 현실적인 공항 이동 일정으로 마무리하세요.${unconfirmedLodgingRule}
 4. [실존 단일 상호명 강제 & 점심·저녁 식당 1~3순위 추천 (필수)]:
    - 모든 \`place\`와 \`restaurantOptions[].name\`에는 **실제 영업 중인 단일 상호명만** 출력하세요. \`/ 1순위 식당\`, \`등 소바 전문\`, \`(호텔 내 또는 근교 브런치)\`, \`A 또는 B\` 같은 설명 문구나 불확실한 조합 상호명은 절대 넣지 마세요.
    - 모든 일정 항목(items)과 식당 추천 항목(restaurantOptions)에 대해 **도시 중심 좌표를 복붙하지 말고, 각 건물·관광지·식당의 실제 지리적 위도(lat)와 경도(lng) 숫자**를 반드시 개별적으로 찾아 포함하세요. (서로 다른 장소가 동일한 좌표로 중복되지 않도록 주의하세요.)
@@ -1687,13 +1725,14 @@ app.post("/api/recommend-hotels", async (req, res) => {
       nextDaySchedules = [],
     } = req.body || {};
 
-    const targetCity = String(city).trim();
-    if (!targetCity) {
+    const rawCity = String(city).trim();
+    if (!rawCity) {
       return res.status(400).json({
         ok: false,
         error: "숙박 도시 또는 지역을 입력해 주세요.",
       });
     }
+    const targetCity = rawCity.replace(/[·,/|()]+/g, " ").replace(/\s+/g, " ").trim() || rawCity;
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(checkInDate) || !/^\d{4}-\d{2}-\d{2}$/.test(checkOutDate)) {
       return res.status(400).json({
@@ -1734,9 +1773,9 @@ app.post("/api/recommend-hotels", async (req, res) => {
 
     let properties = Array.isArray(hotelData.properties) ? hotelData.properties : [];
 
-    // 컨셉 키워드가 너무 구체적이라 0건이면 도시 기본 검색으로 재시도
+    // 컨셉/주차 키워드가 너무 구체적이라 적으면 지역 기본 검색으로 재시도
     if (properties.length === 0 && (conceptStr || parkingPref !== "any")) {
-      console.log("[SerpApi Hotels] 상세 키워드 0건 → 도시 기본 검색으로 재시도합니다.");
+      console.log("[SerpApi Hotels] 상세 키워드 0건 → 지역 기본 검색으로 재시도합니다.");
       hotelData = await fetchSerpApiHotels({
         engine: "google_hotels",
         q: `${targetCity} 호텔`,
@@ -1768,8 +1807,35 @@ app.post("/api/recommend-hotels", async (req, res) => {
       properties = Array.isArray(hotelData.properties) ? hotelData.properties : [];
     }
 
+    // 세부 거점명이 너무 좁아 후보가 부족(< 3건)할 때만 상위 토큰으로 후보를 보강하고, 1.5km 이내 필터는 Gemini가 엄격히 판별
+    if (properties.length < 3 && targetCity.includes(" ")) {
+      const parentToken = targetCity.split(" ")[0];
+      if (parentToken && parentToken !== targetCity) {
+        const extraData = await fetchSerpApiHotels({
+          engine: "google_hotels",
+          q: `${parentToken} 호텔`,
+          check_in_date: checkInDate,
+          check_out_date: checkOutDate,
+          adults,
+          currency: "KRW",
+          hl: "ko",
+          gl: "kr",
+          api_key: serpApiKey,
+        });
+        const extraProps = Array.isArray(extraData.properties) ? extraData.properties : [];
+        const seenNames = new Set(properties.map((p) => String(p.name || "").trim().toLowerCase()));
+        for (const ep of extraProps) {
+          const epName = String(ep.name || "").trim().toLowerCase();
+          if (epName && !seenNames.has(epName)) {
+            seenNames.add(epName);
+            properties.push(ep);
+          }
+        }
+      }
+    }
+
     const candidates = properties
-      .slice(0, 15)
+      .slice(0, 18)
       .map((prop, idx) => {
         const name = String(prop.name || "").trim();
         if (!name) return null;
@@ -1794,6 +1860,12 @@ app.post("/api/recommend-hotels", async (req, res) => {
         const nearby = Array.isArray(prop.nearby_places)
           ? prop.nearby_places.slice(0, 2).map((p) => p.name).filter(Boolean).join(", ")
           : "";
+        const gpsLat = Number(prop.gps_coordinates?.latitude);
+        const gpsLng = Number(prop.gps_coordinates?.longitude);
+        const gpsCoordinates =
+          Number.isFinite(gpsLat) && Number.isFinite(gpsLng) && gpsLat !== 0 && gpsLng !== 0
+            ? { lat: Number(gpsLat.toFixed(5)), lng: Number(gpsLng.toFixed(5)) }
+            : null;
 
         return {
           id: idx + 1,
@@ -1805,7 +1877,8 @@ app.post("/api/recommend-hotels", async (req, res) => {
           hotelClass: prop.hotel_class || (prop.extracted_hotel_class ? `${prop.extracted_hotel_class}성급` : ""),
           parkingLabel,
           amenities: amenities.join(", "),
-          locationHint: nearby || prop.type || targetCity,
+          locationHint: nearby || prop.type || rawCity,
+          gpsCoordinates,
           link:
             prop.link ||
             `https://www.google.com/travel/hotels/${encodeURIComponent(targetCity)}?q=${encodeURIComponent(name)}`,
@@ -1836,33 +1909,51 @@ app.post("/api/recommend-hotels", async (req, res) => {
 
     const candidatesForPrompt = candidates.map(({ link, ...rest }) => rest);
 
-    const prompt = `당신은 숙소 컨셉과 체급별 가성비를 정확히 평가하는 한국인 여행자용 숙소 추천 전문가입니다.
-아래 실제 조회된 숙소 후보 목록과 사용자의 요청 조건을 분석해 100점 만점의 '체급 내 가성비 점수'를 매기고, 가장 추천하는 상위 최대 5개(후보가 5개 미만이면 전부)를 1위부터 선정해 주세요.
+    const prompt = `당신은 숙소 위치 반경 검증과 컨셉·체급별 가성비를 정확히 평가하는 한국인 여행자용 숙소 추천 전문가입니다.
+Google 검색과 아래 후보의 실제 위치(gpsCoordinates·locationHint)를 대조해 지정된 추천 거점("${rawCity}") 중심 반경 1.5km 이내에 실제로 위치한 숙소만 골라 100점 만점의 '체급 내 가성비 점수'를 매기고, 가장 추천하는 상위 최대 5개를 1위부터 선정해 주세요.
 
 [사용자 숙소 조건]
 - 숙박 대상: ${nightLabel || `${nightsCount}박`} (${checkInDate} ~ ${checkOutDate}, 총 ${nightsCount}박)
-- 도시/지역: ${targetCity}
+- 지정 추천 거점(도시/지역): ${rawCity}
 - 투숙 인원: 성인 ${adults}명 (주의: 후보 목록의 totalPrice는 이미 ${nightsCount}박·성인 ${adults}명 기준 총 숙박비입니다.)
 - 원하는 숙소 컨셉: ${conceptStr || "위치 좋고 깔끔한 가성비 숙소"}
 - 주차 조건: ${parkingPrefText}
 - 해당 날짜(Day N) 일정: ${dayScheduleText}
 - 다음 날(Day N+1) 일정: ${nextDayScheduleText}
 
-[필수 평가 기준 (100점 만점)]
-1. 컨셉 적합도 & 체급 내 가성비:
-   - 무조건 가격이 싼 숙소가 아니라, 사용자가 요청한 컨셉(${conceptStr || "일반 호텔"})의 동급 시세 대비 온천·식사·시설·평점·리뷰 퀄리티가 얼마나 뛰어난지 '체급 내 가성비'로 평가하세요.
-2. 주차 조건 충족도:
-   - 주차 조건이 '무료 주차 우선' 또는 '주차 가능 필수'인 경우, 후보의 parkingLabel('무료 주차' / '주차 가능')을 최우선으로 가산점 부여하고 '주차 확인 필요' 숙소는 감점하세요.
-3. 동선 연계:
-   - 해당 날짜 마지막 일정과 다음 날 첫 일정 사이의 이동 편의성(locationHint 참고)을 함께 평가하세요.
+[엄격한 위치 반경 및 평가 기준 — 최우선 준수]
+1. **[최우선] 추천 거점 반경 1.5km(도보 15분) 이내 엄수**:
+   - 반드시 지정된 거점("${rawCity}")의 실제 중심지(핵심 역·온천가·번화가 중심) 기준 **직선/도보 반경 1.5km(도보 15분) 이내**에 위치한 숙소만 추천 목록에 포함하세요.
+   - 호텔 이름에 상위 도시명(예: '삿포로' 등)이 들어가더라도, Google 검색 및 gpsCoordinates 기준으로 "${rawCity}" 중심에서 **2km 이상 떨어진 외곽·교외 호텔(예: 미나미구 가와조에 등)은 절대 추천하지 마세요.** (반경 내 후보가 5개 미만이면 외곽 숙소를 억지로 채우지 말고 반경 내 숙소만 반환하세요.)
+2. **주차 조건 vs 위치 반경 (${parkingPref === "free_first" ? "무료 주차 우선 예외 규칙 적용" : "일반 규칙"})**:
+   - 위치 반경(1.5km 이내)을 항상 최우선으로 지킵니다.
+   - 주차 조건이 '무료 주차 우선'일 때는 1.5km 반경 내 무료 주차 가능 호텔을 우선 추천하되, 도심 특성상 1.5km 이내 무료 주차 호텔이 부족하면 **반경 1.5km 이내의 제휴/부설 유료 주차장 보유 호텔**을 추천하면서 1박 예상 주차 요금을 \`parkingNote\`와 \`reason\`에 꼭 명시하세요.
+3. **컨셉 적합도 & 체급 내 가성비 & 동선**:
+   - 요청 컨셉(${conceptStr || "일반 호텔"})의 동급 시세 대비 온천·식사·시설·평점·리뷰 퀄리티와 Day N / Day N+1 일정 이동 편의성을 종합 평가하세요.
 
 [조회된 숙소 후보 목록]
 ${JSON.stringify(candidatesForPrompt, null, 2)}
 
 [응답 형식 규칙]
-- 반드시 순수 JSON만 반환하세요.
-- candidateId는 반드시 위 후보 목록에 존재하는 id여야 하며 중복 선택하지 마세요.
-- reason은 한국어로 정확히 2줄 요약(줄바꿈 \\n 포함, 컨셉·체급 내 가성비·주차·동선 관점을 구체적으로)으로 작성하세요.`;
+- 반드시 아래 JSON 객체만 순수 JSON으로 반환하세요 (마크다운 설명 금지).
+- \`candidateId\`는 반드시 위 후보 목록에 존재하는 id여야 하며 중복 선택하지 마세요.
+- \`distanceFromBase\`: 지정된 거점("${rawCity}") 중심지·주요 역으로부터의 실제 거리 및 도보 시간을 짧게 표기 (예: "스스키노역 도보 4분 · 320m", "조잔케이 온천가 도보 3분 · 250m").
+- \`parkingNote\`: 실제 주차 조건과 예상 요금 1줄 (예: "무료 주차", "부설 유료 주차(1박 약 1,800엔)", "인근 유료 주차").
+- \`reason\`: 한국어로 정확히 2줄 요약(줄바꿈 \\n 포함, 위치 접근성·주차 요금/여부·체급 내 가성비·동선 관점을 구체적으로)으로 작성하세요.
+
+{
+  "summary": "요약 1줄",
+  "recommendations": [
+    {
+      "rank": 1,
+      "candidateId": 1,
+      "score": 92,
+      "distanceFromBase": "스스키노역 도보 4분 · 320m",
+      "parkingNote": "부설 유료 주차(1박 약 1,800엔)",
+      "reason": "1줄 요약\\n2줄 요약"
+    }
+  ]
+}`;
 
     const responseSchema = {
       type: Type.OBJECT,
@@ -1876,9 +1967,11 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
               rank: { type: Type.INTEGER },
               candidateId: { type: Type.INTEGER },
               score: { type: Type.INTEGER },
+              distanceFromBase: { type: Type.STRING },
+              parkingNote: { type: Type.STRING },
               reason: { type: Type.STRING },
             },
-            required: ["rank", "candidateId", "score", "reason"],
+            required: ["rank", "candidateId", "score", "distanceFromBase", "reason"],
           },
         },
       },
@@ -1890,14 +1983,14 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
     let modelUsed = "";
     let lastError = null;
 
+    // 1차: Google Search Grounding으로 실제 주소·거리(1.5km)·주차 요금 검증
     for (const modelName of GEMINI_MODELS) {
       try {
         const response = await ai.models.generateContent({
           model: modelName,
           contents: prompt,
           config: {
-            responseMimeType: "application/json",
-            responseSchema,
+            tools: [{ googleSearch: {} }],
             temperature: 0.2,
           },
         });
@@ -1909,8 +2002,35 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
         modelUsed = modelName;
         break;
       } catch (err) {
-        console.warn(`[Hotel AI] 모델 ${modelName} 호출 실패:`, err.message);
+        console.warn(`[Hotel AI Grounding] 모델 ${modelName} 호출 실패:`, err.message);
         lastError = err;
+      }
+    }
+
+    // 2차 폴백: 일반 구조화 JSON 호출
+    if (!parsed) {
+      for (const modelName of GEMINI_MODELS) {
+        try {
+          const response = await ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: {
+              responseMimeType: "application/json",
+              responseSchema,
+              temperature: 0.2,
+            },
+          });
+          const candidateJson = extractJsonFromText(response.text);
+          if (!candidateJson || !Array.isArray(candidateJson.recommendations)) {
+            throw new Error("숙소 추천 JSON에 recommendations 배열이 없습니다.");
+          }
+          parsed = candidateJson;
+          modelUsed = modelName;
+          break;
+        } catch (err) {
+          console.warn(`[Hotel AI Fallback] 모델 ${modelName} 호출 실패:`, err.message);
+          lastError = err;
+        }
       }
     }
 
@@ -1927,11 +2047,14 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
       if (!cand || usedIds.has(cand.id)) continue;
       usedIds.add(cand.id);
 
+      const parkingNote = String(rec.parkingNote || "").trim();
       recommendations.push({
         rank: recommendations.length + 1,
         score: Math.max(0, Math.min(100, Math.round(Number(rec.score) || 80))),
         name: cand.name,
         parkingLabel: cand.parkingLabel,
+        parkingNote,
+        distanceFromBase: String(rec.distanceFromBase || "").trim(),
         rating: cand.rating,
         reviews: cand.reviews,
         hotelClass: cand.hotelClass,

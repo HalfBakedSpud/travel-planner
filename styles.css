@@ -2133,6 +2133,40 @@ button {
   border-radius: 999px;
 }
 
+.hotel-distance-badge {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0f766e;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.hotel-parking-note-badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #1e40af;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.btn-ghost.btn-sm.is-lodging-sync {
+  border-color: #99f6e4;
+  background: #f0fdfa;
+  color: #0f766e;
+  font-weight: 600;
+}
+
+.btn-ghost.btn-sm.is-lodging-sync:hover:not(:disabled) {
+  background: #ccfbf1;
+  border-color: #5eead4;
+}
+
 .hotel-inner-divider {
   margin: 6px 0;
 }
