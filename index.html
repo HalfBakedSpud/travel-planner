@@ -12,7 +12,7 @@
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     crossorigin=""
   >
-  <link rel="stylesheet" href="./styles.css?v=33">
+  <link rel="stylesheet" href="./styles.css?v=34">
 </head>
 <body>
   <div class="app-shell">
@@ -892,7 +892,7 @@
           <p class="collapsed-summary-line" id="hotelCollapsedSummary" hidden></p>
         </div>
         <div class="hotel-header-right">
-          <span class="count-pill" id="hotelAdultsBadge">성인 1명 기준</span>
+          <span class="count-pill" id="hotelAdultsBadge">성인 1명 · 1객실 (1실당 약 1명)</span>
           <label class="workday-toggle-label hotel-merge-toggle" for="hotelWholeStayToggle">
             <input type="checkbox" id="hotelWholeStayToggle" class="workday-checkbox">
             <span class="workday-switch" aria-hidden="true"></span>
@@ -911,14 +911,26 @@
       </div>
 
       <div class="card-collapse-body" id="hotelCardBody">
-      <!-- 공통 숙소 조건 (주차) -->
-      <div class="hotel-common-grid hotel-common-single">
+      <!-- 공통 숙소 조건 (주차 · 기본 객실 수) -->
+      <div class="hotel-common-grid">
         <div class="field-group">
           <label for="hotelParkingPref" class="field-label">공통 주차 조건</label>
           <select id="hotelParkingPref" class="input-base">
             <option value="any">주차 상관없음</option>
             <option value="required">주차 가능 필수 (유료 포함)</option>
             <option value="free_first">무료 주차 우선</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label for="hotelDefaultRooms" class="field-label">
+            기본 객실 수
+            <span class="label-inline-hint" id="hotelDefaultRoomsHint">(성인 2명당 1실 자동)</span>
+          </label>
+          <select id="hotelDefaultRooms" class="input-base">
+            <option value="1">1실 (1객실)</option>
+            <option value="2">2실 (2객실)</option>
+            <option value="3">3실 (3객실)</option>
+            <option value="4">4실 (4객실)</option>
           </select>
         </div>
       </div>
@@ -954,6 +966,20 @@
               <button type="button" class="btn-ghost btn-sm hotel-apply-all-btn" id="applyHotelLocationAllBtn">
                 모든 박에 현재 지역 일괄 적용
               </button>
+            </div>
+          </div>
+
+          <div class="field-group hotel-night-rooms-group" id="hotelNightRoomsGroup">
+            <label for="hotelNightRoomsSelect" class="field-label" id="hotelNightRoomsLabel">1박 차 객실 수</label>
+            <div class="hotel-night-rooms-row">
+              <select id="hotelNightRoomsSelect" class="input-base hotel-night-rooms-select">
+                <option value="">기본 객실 수 따름 (1실)</option>
+                <option value="1">1실 (1객실)</option>
+                <option value="2">2실 (2객실)</option>
+                <option value="3">3실 (3객실)</option>
+                <option value="4">4실 (4객실)</option>
+              </select>
+              <span class="hotel-occupancy-pill" id="hotelNightOccupancyPill">성인 1명 · 1객실 (1실당 약 1명)</span>
             </div>
           </div>
 
@@ -2012,8 +2038,8 @@
   <div class="app-toast" id="appToast" hidden role="status" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="./holidays.js?v=33"></script>
-  <script src="./airports.js?v=33"></script>
-  <script src="./app.js?v=33"></script>
+  <script src="./holidays.js?v=34"></script>
+  <script src="./airports.js?v=34"></script>
+  <script src="./app.js?v=34"></script>
 </body>
 </html>

@@ -1719,6 +1719,7 @@ app.post("/api/recommend-hotels", async (req, res) => {
       checkOutDate = "",
       nightLabel = "",
       adults: rawAdults = 1,
+      rooms: rawRooms = 1,
       concept = "",
       parkingPref = "any", // "any" | "required" | "free_first"
       daySchedules = [],
@@ -1745,11 +1746,21 @@ app.post("/api/recommend-hotels", async (req, res) => {
     const outDate = new Date(`${checkOutDate}T00:00:00`);
     const nightsCount = Math.max(1, Math.round((outDate.getTime() - inDate.getTime()) / 86400000));
     const adults = Math.max(1, Math.min(8, Math.round(Number(rawAdults) || 1)));
+    const rooms = Math.max(1, Math.min(4, Math.round(Number(rawRooms) || 1)));
+    const perRoomAdults = Math.max(1, Math.ceil(adults / rooms));
+    const roomOccupancyDesc =
+      rooms === 1
+        ? `성인 ${adults}명, 1객실 (${adults}인 1실)`
+        : adults % rooms === 0
+          ? `성인 ${adults}명, ${rooms}객실 (${adults / rooms}인×${rooms}실)`
+          : `성인 ${adults}명, ${rooms}객실 (1실당 약 ${(adults / rooms).toFixed(1)}명)`;
     const conceptStr = String(concept).trim();
 
     const queryParts = [targetCity];
     if (conceptStr) {
       queryParts.push(conceptStr);
+    } else if (rooms === 1 && adults >= 3) {
+      queryParts.push("패밀리룸 호텔");
     } else {
       queryParts.push("호텔");
     }
@@ -1764,7 +1775,7 @@ app.post("/api/recommend-hotels", async (req, res) => {
       q: queryParts.join(" "),
       check_in_date: checkInDate,
       check_out_date: checkOutDate,
-      adults,
+      adults: perRoomAdults,
       currency: "KRW",
       hl: "ko",
       gl: "kr",
@@ -1774,14 +1785,14 @@ app.post("/api/recommend-hotels", async (req, res) => {
     let properties = Array.isArray(hotelData.properties) ? hotelData.properties : [];
 
     // 컨셉/주차 키워드가 너무 구체적이라 적으면 지역 기본 검색으로 재시도
-    if (properties.length === 0 && (conceptStr || parkingPref !== "any")) {
+    if (properties.length === 0 && (conceptStr || parkingPref !== "any" || (rooms === 1 && adults >= 3))) {
       console.log("[SerpApi Hotels] 상세 키워드 0건 → 지역 기본 검색으로 재시도합니다.");
       hotelData = await fetchSerpApiHotels({
         engine: "google_hotels",
         q: `${targetCity} 호텔`,
         check_in_date: checkInDate,
         check_out_date: checkOutDate,
-        adults,
+        adults: perRoomAdults,
         currency: "KRW",
         hl: "ko",
         gl: "kr",
@@ -1798,7 +1809,7 @@ app.post("/api/recommend-hotels", async (req, res) => {
         q: `${targetCity} hotel`,
         check_in_date: checkInDate,
         check_out_date: checkOutDate,
-        adults,
+        adults: perRoomAdults,
         currency: "KRW",
         hl: "en",
         gl: "us",
@@ -1816,7 +1827,7 @@ app.post("/api/recommend-hotels", async (req, res) => {
           q: `${parentToken} 호텔`,
           check_in_date: checkInDate,
           check_out_date: checkOutDate,
-          adults,
+          adults: perRoomAdults,
           currency: "KRW",
           hl: "ko",
           gl: "kr",
@@ -1849,11 +1860,12 @@ app.post("/api/recommend-hotels", async (req, res) => {
           Number(prop.rate_per_night?.extracted_before_taxes_fees) ||
           0;
 
-        let totalPrice = totalExtracted > 0 ? Math.round(totalExtracted) : 0;
-        if (totalPrice === 0 && perNightExtracted > 0) {
-          totalPrice = Math.round(perNightExtracted * nightsCount);
+        let singleRoomPrice = totalExtracted > 0 ? Math.round(totalExtracted) : 0;
+        if (singleRoomPrice === 0 && perNightExtracted > 0) {
+          singleRoomPrice = Math.round(perNightExtracted * nightsCount);
         }
-        if (totalPrice === 0) return null;
+        if (singleRoomPrice === 0) return null;
+        const totalPrice = singleRoomPrice * rooms;
 
         const amenities = Array.isArray(prop.amenities) ? prop.amenities.slice(0, 12) : [];
         const parkingLabel = classifyHotelParking(amenities);
@@ -1870,6 +1882,7 @@ app.post("/api/recommend-hotels", async (req, res) => {
         return {
           id: idx + 1,
           name,
+          singleRoomPrice,
           totalPrice,
           perPersonPrice: Math.round(totalPrice / adults),
           rating: typeof prop.overall_rating === "number" ? Number(prop.overall_rating.toFixed(1)) : null,
@@ -1915,20 +1928,22 @@ Google 검색과 아래 후보의 실제 위치(gpsCoordinates·locationHint)를
 [사용자 숙소 조건]
 - 숙박 대상: ${nightLabel || `${nightsCount}박`} (${checkInDate} ~ ${checkOutDate}, 총 ${nightsCount}박)
 - 지정 추천 거점(도시/지역): ${rawCity}
-- 투숙 인원: 성인 ${adults}명 (주의: 후보 목록의 totalPrice는 이미 ${nightsCount}박·성인 ${adults}명 기준 총 숙박비입니다.)
+- 투숙 인원 및 객실 구성: ${roomOccupancyDesc} (주의: 후보 목록의 singleRoomPrice는 1객실 요금이고, totalPrice는 이미 ${rooms}객실 전체 합계·${nightsCount}박 총액입니다.)
 - 원하는 숙소 컨셉: ${conceptStr || "위치 좋고 깔끔한 가성비 숙소"}
 - 주차 조건: ${parkingPrefText}
 - 해당 날짜(Day N) 일정: ${dayScheduleText}
 - 다음 날(Day N+1) 일정: ${nextDayScheduleText}
 
-[엄격한 위치 반경 및 평가 기준 — 최우선 준수]
+[엄격한 위치 반경, 객실 수용 조건 및 평가 기준 — 최우선 준수]
 1. **[최우선] 추천 거점 반경 1.5km(도보 15분) 이내 엄수**:
    - 반드시 지정된 거점("${rawCity}")의 실제 중심지(핵심 역·온천가·번화가 중심) 기준 **직선/도보 반경 1.5km(도보 15분) 이내**에 위치한 숙소만 추천 목록에 포함하세요.
    - 호텔 이름에 상위 도시명(예: '삿포로' 등)이 들어가더라도, Google 검색 및 gpsCoordinates 기준으로 "${rawCity}" 중심에서 **2km 이상 떨어진 외곽·교외 호텔(예: 미나미구 가와조에 등)은 절대 추천하지 마세요.** (반경 내 후보가 5개 미만이면 외곽 숙소를 억지로 채우지 말고 반경 내 숙소만 반환하세요.)
-2. **주차 조건 vs 위치 반경 (${parkingPref === "free_first" ? "무료 주차 우선 예외 규칙 적용" : "일반 규칙"})**:
+2. **객실 구성('몇 인 몇 실') 적합성 필수 검증 (${roomOccupancyDesc})**:
+   - ${rooms === 1 && adults >= 3 ? `현재 1객실에 성인 ${adults}명이 함께 투숙해야 합니다. Google 검색으로 **화실(다다미방), 패밀리룸, 트리플/쿼드룸, 스위트, 레지던스 등 실제로 성인 ${adults}명 1실 투숙이 가능한 객실 타입**을 보유한 숙소만 추천하세요. (2인 이하 정원 전용 비즈니스 호텔 제외)` : `현재 ${rooms}객실 구성(${roomOccupancyDesc})에 맞춰 트윈/더블 등 ${rooms}객실 투숙이 적합한 숙소를 선정하고, ${rooms}객실 전체 합계(${nightsCount}박 총액) 기준으로 가성비를 평가하세요.`}
+3. **주차 조건 vs 위치 반경 (${parkingPref === "free_first" ? "무료 주차 우선 예외 규칙 적용" : "일반 규칙"})**:
    - 위치 반경(1.5km 이내)을 항상 최우선으로 지킵니다.
    - 주차 조건이 '무료 주차 우선'일 때는 1.5km 반경 내 무료 주차 가능 호텔을 우선 추천하되, 도심 특성상 1.5km 이내 무료 주차 호텔이 부족하면 **반경 1.5km 이내의 제휴/부설 유료 주차장 보유 호텔**을 추천하면서 1박 예상 주차 요금을 \`parkingNote\`와 \`reason\`에 꼭 명시하세요.
-3. **컨셉 적합도 & 체급 내 가성비 & 동선**:
+4. **컨셉 적합도 & 체급 내 가성비 & 동선**:
    - 요청 컨셉(${conceptStr || "일반 호텔"})의 동급 시세 대비 온천·식사·시설·평점·리뷰 퀄리티와 Day N / Day N+1 일정 이동 편의성을 종합 평가하세요.
 
 [조회된 숙소 후보 목록]
@@ -1937,9 +1952,10 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
 [응답 형식 규칙]
 - 반드시 아래 JSON 객체만 순수 JSON으로 반환하세요 (마크다운 설명 금지).
 - \`candidateId\`는 반드시 위 후보 목록에 존재하는 id여야 하며 중복 선택하지 마세요.
+- \`roomBasis\`: 선택한 객실 수 기준 및 추천 객실 타입 라벨을 짧게 표기 (예: "${rooms >= 2 ? `트윈 ${rooms}실 합계` : adults >= 3 ? `${adults}인 화실·패밀리 1실` : "더블·트윈 1실"}").
 - \`distanceFromBase\`: 지정된 거점("${rawCity}") 중심지·주요 역으로부터의 실제 거리 및 도보 시간을 짧게 표기 (예: "스스키노역 도보 4분 · 320m", "조잔케이 온천가 도보 3분 · 250m").
 - \`parkingNote\`: 실제 주차 조건과 예상 요금 1줄 (예: "무료 주차", "부설 유료 주차(1박 약 1,800엔)", "인근 유료 주차").
-- \`reason\`: 한국어로 정확히 2줄 요약(줄바꿈 \\n 포함, 위치 접근성·주차 요금/여부·체급 내 가성비·동선 관점을 구체적으로)으로 작성하세요.
+- \`reason\`: 한국어로 정확히 2줄 요약(줄바꿈 \\n 포함, 객실 구성·${rooms}객실 합계 기준·위치 접근성·주차·동선 관점을 구체적으로)으로 작성하세요.
 
 {
   "summary": "요약 1줄",
@@ -1948,6 +1964,7 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
       "rank": 1,
       "candidateId": 1,
       "score": 92,
+      "roomBasis": "${rooms >= 2 ? `트윈 ${rooms}실 합계` : adults >= 3 ? `${adults}인 패밀리 1실` : "트윈 1실"}",
       "distanceFromBase": "스스키노역 도보 4분 · 320m",
       "parkingNote": "부설 유료 주차(1박 약 1,800엔)",
       "reason": "1줄 요약\\n2줄 요약"
@@ -1967,11 +1984,12 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
               rank: { type: Type.INTEGER },
               candidateId: { type: Type.INTEGER },
               score: { type: Type.INTEGER },
+              roomBasis: { type: Type.STRING },
               distanceFromBase: { type: Type.STRING },
               parkingNote: { type: Type.STRING },
               reason: { type: Type.STRING },
             },
-            required: ["rank", "candidateId", "score", "distanceFromBase", "reason"],
+            required: ["rank", "candidateId", "score", "roomBasis", "distanceFromBase", "reason"],
           },
         },
       },
@@ -2048,12 +2066,15 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
       usedIds.add(cand.id);
 
       const parkingNote = String(rec.parkingNote || "").trim();
+      const defaultBasis = rooms >= 2 ? `${rooms}객실 합계` : adults >= 3 ? `${adults}인 1실` : "1객실";
       recommendations.push({
         rank: recommendations.length + 1,
         score: Math.max(0, Math.min(100, Math.round(Number(rec.score) || 80))),
         name: cand.name,
         parkingLabel: cand.parkingLabel,
         parkingNote,
+        roomBasis: String(rec.roomBasis || defaultBasis).trim(),
+        rooms,
         distanceFromBase: String(rec.distanceFromBase || "").trim(),
         rating: cand.rating,
         reviews: cand.reviews,
@@ -2070,6 +2091,7 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
     return res.json({
       ok: true,
       adults,
+      rooms,
       nightsCount,
       modelUsed,
       totalFound: candidates.length,
@@ -2595,6 +2617,7 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
       checkOutDate = "",
       nightLabel = "",
       adults: rawAdults = 1,
+      rooms: rawRooms = 1,
       concept = "",
       parkingPref = "any",
       daySchedules = [],
@@ -2627,6 +2650,13 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
     }
 
     const adults = Math.max(1, Math.min(8, Math.round(Number(rawAdults) || 1)));
+    const rooms = Math.max(1, Math.min(4, Math.round(Number(rawRooms) || 1)));
+    const roomOccupancyDesc =
+      rooms === 1
+        ? `성인 ${adults}명 · 1객실 (${adults}인 1실)`
+        : adults % rooms === 0
+          ? `성인 ${adults}명 · ${rooms}객실 (${adults / rooms}인×${rooms}실)`
+          : `성인 ${adults}명 · ${rooms}객실 (1실당 약 ${(adults / rooms).toFixed(1)}명)`;
     const targetCity = String(city).trim();
     const conceptStr = String(concept).trim();
     const isDomestic = travelMode === "domestic";
@@ -2651,7 +2681,7 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
 - 여행 유형: ${isDomestic ? "국내여행" : "해외여행"}
 - 숙박 대상: ${nightLabel || "1박"} (${checkInDate && checkOutDate ? `${checkInDate} ~ ${checkOutDate}` : "날짜 미지정"})
 - 숙박 지역: ${targetCity || "스크린샷 기준"}
-- 투숙 인원: 성인 ${adults}명
+- 투숙 인원 및 객실 수: ${roomOccupancyDesc}
 - 원하는 숙소 컨셉: ${conceptStr || "위치 좋고 깔끔한 가성비 숙소"}
 - 주차 조건: ${parkingPrefText}
 - 해당 날짜(Day N) 일정: ${dayScheduleText}
@@ -2659,9 +2689,13 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
 
 [필수 분석 규칙]
 1. [다중 이미지 통합 및 중복 제거]: 여러 장의 스크린샷에 중복으로 찍힌 동일 숙소는 하나로 통합하세요.
-2. [가격 정확 판별]: 스크린샷의 표시 가격(숙박/대실 중 반드시 '숙박' 요금 기준, 쿠폰가/세금포함 문맥 확인)을 읽어 전체 인원 기준 총 숙박비(totalPrice, 원 정수)와 1인당 금액(perPersonPrice, 원 정수)을 정확히 계산하세요. (이미 객실 전체 총액인 가격에 인원 수를 중복 곱셈하지 마세요!)
+2. [객실 수 기준 요금 판별 및 자동 환산 — 최우선]:
+   - 스크린샷의 표시 요금(숙박/대실 중 반드시 '숙박' 요금 기준, 쿠폰가/세금포함 문맥 확인)이 **'1객실 기준'인지**, 아니면 이미 **'${rooms}객실 합계(또는 전체 객실 총액)' 기준**인지 화면 문구(예: "1객실", "객실당", "총 2객실", "성인 N명 기준")로 먼저 정확히 판별하세요.
+   - 판별 결과를 \`priceBasisDetected\`에 \`"per_room"\`(1객실 기준 캡처) 또는 \`"total_all_rooms"\`(이미 ${rooms}객실 전체 총액 캡처)로 기록하고, 1객실 금액이 확인되면 \`singleRoomPrice\`(원 정수)에 담으세요.
+   - 만약 스크린샷 요금이 \`"per_room"\`(1객실 기준)이고 현재 설정이 **${rooms}객실**(${rooms >= 2 ? "다객실 환산 필요" : "1객실"})이라면, \`totalPrice\`는 반드시 **\`singleRoomPrice × ${rooms}\`으로 환산한 ${rooms}객실 전체 총액**으로 통일해 산출하세요! (이미 \`"total_all_rooms"\`로 캡처된 경우는 절대 중복 곱셈하지 마세요.)
+   - \`perPersonPrice\`는 통일된 \`totalPrice ÷ ${adults}\`로 계산하고, \`roomBasis\`에 산출 기준(예: "${rooms >= 2 ? `트윈 ${rooms}실 합계 (1실당 요금×${rooms} 환산)` : `${adults}인 1실 기준`}")을 짧게 표기하세요.
 3. [주차 분류]: 화면의 주차/발렛/무료주차 표기나 숙소 유형 문맥을 반영해 parkingLabel을 반드시 "무료 주차", "주차 가능", "주차 확인 필요" 중 하나로 분류하세요.
-4. [체급 내 가성비 & 동선]: 무조건 최저가가 아니라 요청 컨셉(${conceptStr || "일반 숙소"}) 동급 시세 대비 시설·평점·리뷰 수·주차·일정 동선 편의성을 종합해 100점 만점 점수와 한국어 2줄 추천 이유(줄바꿈 \\n 포함)를 작성하세요.
+4. [체급 내 가성비 & 동선]: 무조건 최저가가 아니라 요청 컨셉(${conceptStr || "일반 숙소"}) 동급 시세 대비 시설·평점·리뷰 수·주차·일정 동선 편의성을 종합해 100점 만점 점수와 한국어 2줄 추천 이유(줄바꿈 \\n 포함, ${rooms}객실 환산/적합성 언급)를 작성하세요.
 
 [응답 형식]: 반드시 순수 JSON만 반환하세요.`;
 
@@ -2679,6 +2713,9 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
               score: { type: Type.INTEGER },
               name: { type: Type.STRING },
               parkingLabel: { type: Type.STRING },
+              priceBasisDetected: { type: Type.STRING },
+              singleRoomPrice: { type: Type.INTEGER },
+              roomBasis: { type: Type.STRING },
               rating: { type: Type.NUMBER },
               reviews: { type: Type.INTEGER },
               totalPrice: { type: Type.INTEGER },
@@ -2690,6 +2727,8 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
               "score",
               "name",
               "parkingLabel",
+              "priceBasisDetected",
+              "roomBasis",
               "totalPrice",
               "perPersonPrice",
               "reason",
@@ -2741,10 +2780,24 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
       const name = String(item.name || "").trim();
       if (!name) continue;
 
+      const priceBasis = String(item.priceBasisDetected || "").trim();
+      const singleRoomPrice = Math.round(Number(item.singleRoomPrice) || 0);
       let totalPrice = Math.round(Number(item.totalPrice) || 0);
       let perPersonPrice = Math.round(Number(item.perPersonPrice) || 0);
+
+      // AI가 1실 요금으로 판별했으나 totalPrice에 객실 수를 아직 곱하지 않은 경우 서버에서 보정
+      if (rooms >= 2 && priceBasis === "per_room") {
+        if (singleRoomPrice > 0 && (totalPrice <= 0 || Math.abs(totalPrice - singleRoomPrice) <= 100)) {
+          totalPrice = Math.round(singleRoomPrice * rooms);
+          perPersonPrice = Math.round(totalPrice / adults);
+        } else if (singleRoomPrice <= 0 && totalPrice > 0 && perPersonPrice > 0 && Math.abs(totalPrice - perPersonPrice * adults) <= 500 && totalPrice * rooms !== totalPrice) {
+          // totalPrice already normalized if perPersonPrice == totalPrice/adults, keep safe
+        }
+      }
+
+      if (totalPrice <= 0 && singleRoomPrice > 0) totalPrice = Math.round(singleRoomPrice * rooms);
       if (totalPrice <= 0 && perPersonPrice > 0) totalPrice = Math.round(perPersonPrice * adults);
-      if (perPersonPrice <= 0 && totalPrice > 0) perPersonPrice = Math.round(totalPrice / adults);
+      if (totalPrice > 0) perPersonPrice = Math.round(totalPrice / adults);
 
       const dedupeKey = `${name.toLowerCase()}|${totalPrice}`;
       if (seen.has(dedupeKey)) continue;
@@ -2762,11 +2815,20 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
         ? `https://map.naver.com/p/search/${queryForLink}`
         : `https://www.google.com/travel/hotels/${encodeURIComponent(targetCity || name)}?q=${encodeURIComponent(name)}`;
 
+      const defaultBasis =
+        rooms >= 2
+          ? priceBasis === "per_room"
+            ? `${rooms}객실 합계 (1실 기준 환산)`
+            : `${rooms}객실 합계`
+          : `${adults}인 1객실 기준`;
+
       recommendations.push({
         rank: recommendations.length + 1,
         score: Math.max(0, Math.min(100, Math.round(Number(item.score) || 80))),
         name,
         parkingLabel,
+        roomBasis: String(item.roomBasis || defaultBasis).trim(),
+        rooms,
         rating: typeof item.rating === "number" && item.rating > 0 ? Number(item.rating.toFixed(1)) : null,
         reviews: Number(item.reviews) || 0,
         totalPrice: totalPrice > 0 ? totalPrice : null,
@@ -2789,6 +2851,7 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
       ok: true,
       source: "screenshots",
       adults,
+      rooms,
       modelUsed,
       totalFound: Math.max(Number(parsed.totalExtractedCount) || 0, recommendations.length),
       summary: String(parsed.summary || "").trim(),
