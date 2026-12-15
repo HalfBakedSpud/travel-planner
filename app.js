@@ -47,9 +47,10 @@
   const defaultHotelsState = () => ({
     city: "",
     parkingPref: "any",
-    defaultRooms: null,
+    defaultRoomCount: null,
     defaultRoomsManual: false,
     wholeStayMode: false,
+    splitConsecutiveStay: false,
     activeNightKey: "1",
     locationsByKey: {},
     recommendedReasonsByKey: {},
@@ -466,6 +467,11 @@
     hotelParkingPref: document.getElementById("hotelParkingPref"),
     hotelDefaultRooms: document.getElementById("hotelDefaultRooms"),
     hotelDefaultRoomsHint: document.getElementById("hotelDefaultRoomsHint"),
+    applyHotelRoomsAllBtn: document.getElementById("applyHotelRoomsAllBtn"),
+    hotelStayGroupBanner: document.getElementById("hotelStayGroupBanner"),
+    hotelStayGroupBadge: document.getElementById("hotelStayGroupBadge"),
+    hotelStayGroupDesc: document.getElementById("hotelStayGroupDesc"),
+    hotelSplitStayToggle: document.getElementById("hotelSplitStayToggle"),
     hotelNightRoomsGroup: document.getElementById("hotelNightRoomsGroup"),
     hotelNightRoomsLabel: document.getElementById("hotelNightRoomsLabel"),
     hotelNightRoomsSelect: document.getElementById("hotelNightRoomsSelect"),
@@ -514,6 +520,7 @@
     clearConfirmedHotelBtn: document.getElementById("clearConfirmedHotelBtn"),
     hotelConfirmForm: document.getElementById("hotelConfirmForm"),
     hotelManualName: document.getElementById("hotelManualName"),
+    hotelManualPriceLabel: document.getElementById("hotelManualPriceLabel"),
     hotelManualPrice: document.getElementById("hotelManualPrice"),
     hotelManualParking: document.getElementById("hotelManualParking"),
     hotelConfirmHint: document.getElementById("hotelConfirmHint"),
@@ -1285,12 +1292,15 @@
       hotels: {
         city: typeof rawHotels.city === "string" ? rawHotels.city : "",
         parkingPref: ["any", "required", "free_first"].includes(rawHotels.parkingPref) ? rawHotels.parkingPref : "any",
-        defaultRooms:
-          Number.isInteger(Number(rawHotels.defaultRooms)) && Number(rawHotels.defaultRooms) >= 1 && Number(rawHotels.defaultRooms) <= 4
-            ? Number(rawHotels.defaultRooms)
-            : null,
+        defaultRoomCount: (() => {
+          const rawDef = rawHotels.defaultRoomCount ?? rawHotels.defaultRooms;
+          return Number.isInteger(Number(rawDef)) && Number(rawDef) >= 1 && Number(rawDef) <= 4
+            ? Number(rawDef)
+            : null;
+        })(),
         defaultRoomsManual: Boolean(rawHotels.defaultRoomsManual),
         wholeStayMode: Boolean(rawHotels.wholeStayMode),
+        splitConsecutiveStay: Boolean(rawHotels.splitConsecutiveStay),
         activeNightKey: typeof rawHotels.activeNightKey === "string" ? rawHotels.activeNightKey : "1",
         locationsByKey: rawHotels.locationsByKey && typeof rawHotels.locationsByKey === "object" ? rawHotels.locationsByKey : {},
         recommendedReasonsByKey:
@@ -3243,6 +3253,7 @@
         {
           key: "all",
           nightNum: 1,
+          nightsCount,
           label: `전체 ${nightsCount}박`,
           shortLabel: `전체 ${nightsCount}박`,
           checkInDate: state.startDate,
@@ -3261,6 +3272,7 @@
       slots.push({
         key: String(n),
         nightNum: n,
+        nightsCount: 1,
         label: `${n}박 차`,
         shortLabel: `${checkInObj.getMonth() + 1}/${checkInObj.getDate()}~${checkOutObj.getMonth() + 1}/${checkOutObj.getDate()}`,
         checkInDate,
@@ -3278,7 +3290,7 @@
 
   function getDefaultRooms() {
     if (state.hotels?.defaultRoomsManual) {
-      const manual = Number(state.hotels.defaultRooms);
+      const manual = Number(state.hotels.defaultRoomCount ?? state.hotels.defaultRooms);
       if (Number.isInteger(manual) && manual >= 1 && manual <= 4) {
         return manual;
       }
@@ -3295,12 +3307,104 @@
     return getDefaultRooms();
   }
 
-  function formatHotelOccupancyBadge(adults, rooms) {
+  function formatHotelOccupancyBadge(adults, rooms, scopeLabel = "") {
     const safeAdults = Math.max(1, Math.min(8, Number(adults) || 1));
     const safeRooms = Math.max(1, Math.min(4, Number(rooms) || 1));
     const ratio = safeAdults / safeRooms;
     const perRoomText = Number.isInteger(ratio) ? String(ratio) : ratio.toFixed(1);
-    return `성인 ${safeAdults}명 · ${safeRooms}객실 (1실당 약 ${perRoomText}명)`;
+    const prefix = scopeLabel ? `현재 ${scopeLabel}: ` : "";
+    return `${prefix}성인 ${safeAdults}명 · ${safeRooms}객실 (1실당 약 ${perRoomText}명)`;
+  }
+
+  function computeConsecutiveStayGroups(slots) {
+    if (!Array.isArray(slots) || slots.length === 0) return [];
+    const groups = [];
+    slots.forEach((slot) => {
+      const rawArea = getLocationForNightKey(slot.key).trim();
+      const normArea = rawArea.replace(/\s+/g, " ").toLowerCase();
+      const prev = groups[groups.length - 1];
+      if (prev && normArea && prev.normArea === normArea) {
+        prev.keys.push(slot.key);
+        prev.nights.push(slot.nightNum);
+        prev.checkOutDate = slot.checkOutDate;
+        prev.nightsCount += 1;
+      } else {
+        groups.push({
+          area: rawArea,
+          normArea,
+          keys: [slot.key],
+          nights: [slot.nightNum],
+          checkInDate: slot.checkInDate,
+          checkOutDate: slot.checkOutDate,
+          nightsCount: 1,
+        });
+      }
+    });
+
+    return groups.map((g) => {
+      const isConsecutiveGroup = g.nightsCount >= 2;
+      const firstN = g.nights[0];
+      const lastN = g.nights[g.nights.length - 1];
+      return {
+        ...g,
+        isConsecutiveGroup,
+        label: isConsecutiveGroup ? `${firstN}~${lastN}박 차 (${g.nightsCount}연박)` : `${firstN}박 차`,
+        dateRangeText: `${g.checkInDate} ~ ${g.checkOutDate} (${g.nightsCount}박)`,
+        cacheKey: isConsecutiveGroup ? `group_${g.keys[0]}_${g.keys[g.keys.length - 1]}` : g.keys[0],
+      };
+    });
+  }
+
+  function getEffectiveHotelTarget(slots, activeSlot) {
+    if (!activeSlot) return null;
+    if (state.hotels.wholeStayMode || activeSlot.key === "all") {
+      return {
+        ...activeSlot,
+        keys: [activeSlot.key],
+        nights: [activeSlot.nightNum || 1],
+        nightsCount: activeSlot.nightsCount || Math.max(1, getTotalDays() - 1),
+        area: getLocationForNightKey("all").trim(),
+        isConsecutiveGroup: false,
+        inMultiNightGroup: false,
+        cacheKey: "all",
+        group: null,
+      };
+    }
+
+    const groups = computeConsecutiveStayGroups(slots);
+    const matchedGroup = groups.find((g) => g.keys.includes(activeSlot.key)) || null;
+    const inMultiNightGroup = Boolean(matchedGroup && matchedGroup.isConsecutiveGroup);
+
+    if (inMultiNightGroup && !state.hotels.splitConsecutiveStay) {
+      return {
+        key: activeSlot.key,
+        keys: [...matchedGroup.keys],
+        nights: [...matchedGroup.nights],
+        nightNum: matchedGroup.nights[0],
+        nightsCount: matchedGroup.nightsCount,
+        label: matchedGroup.label,
+        checkInDate: matchedGroup.checkInDate,
+        checkOutDate: matchedGroup.checkOutDate,
+        dateRangeText: matchedGroup.dateRangeText,
+        area: matchedGroup.area,
+        isConsecutiveGroup: true,
+        inMultiNightGroup: true,
+        cacheKey: matchedGroup.cacheKey,
+        group: matchedGroup,
+      };
+    }
+
+    return {
+      ...activeSlot,
+      keys: [activeSlot.key],
+      nights: [activeSlot.nightNum],
+      nightsCount: 1,
+      area: getLocationForNightKey(activeSlot.key).trim(),
+      isConsecutiveGroup: false,
+      inMultiNightGroup,
+      cacheKey: activeSlot.key,
+      group: matchedGroup,
+    };
   }
 
   function buildHotelSearchUrl(provider, city, checkIn, checkOut, adults, concept, rooms = 1) {
@@ -3343,11 +3447,21 @@
     else if (parkingLabel === "주차 가능") badgeEl.classList.add("is-paid");
   }
 
-  function syncHotelExpense(nightKey, slotLabel, hotelName, totalPrice) {
+  function syncHotelExpense(nightKey, slotLabel, hotelName, totalPrice, staysTotalNights = 1) {
     if (totalPrice === null || totalPrice === undefined || Number.isNaN(Number(totalPrice))) return;
+    // 전체 통합 모드 vs 박별 모드 간 경비 중복 합산 방지
+    if (nightKey === "all") {
+      state.expenses = state.expenses.filter(
+        (item) => !(typeof item.source === "string" && /^hotel_\d+$/.test(item.source))
+      );
+    } else {
+      state.expenses = state.expenses.filter((item) => item.source !== "hotel_all");
+    }
+
     const sourceKey = `hotel_${nightKey}`;
     const prefix = nightKey === "all" ? "숙박 전체" : `숙박 ${nightKey}박 차`;
-    const title = hotelName.trim() ? `${prefix} (${hotelName.trim()})` : `${prefix} (${slotLabel})`;
+    const stayTag = Number(staysTotalNights) >= 2 && nightKey !== "all" ? ` · ${staysTotalNights}연박 균등배분` : "";
+    const title = hotelName.trim() ? `${prefix} (${hotelName.trim()}${stayTag})` : `${prefix} (${slotLabel})`;
     const existing = state.expenses.find((item) => item.source === sourceKey);
 
     if (existing) {
@@ -3374,7 +3488,7 @@
     el.hotelResultsToggleBtn.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
   }
 
-  function syncConfirmedHotelToSchedules(nightKey, hotelName, areaHint = "") {
+  function syncConfirmedHotelToSchedules(nightKeysOrKey, hotelName, areaHint = "") {
     const trimmedName = String(hotelName || "").trim();
     if (!trimmedName) return 0;
 
@@ -3382,15 +3496,19 @@
     const totalNights = Math.max(0, totalDays - 1);
     if (totalNights < 1) return 0;
 
-    const targetNights = [];
-    if (nightKey === "all") {
-      for (let n = 1; n <= totalNights; n += 1) targetNights.push(n);
-    } else {
-      const parsed = Number(nightKey);
-      if (Number.isInteger(parsed) && parsed >= 1 && parsed <= totalNights) {
-        targetNights.push(parsed);
+    const rawKeys = Array.isArray(nightKeysOrKey) ? nightKeysOrKey : [nightKeysOrKey];
+    const targetNightSet = new Set();
+    rawKeys.forEach((k) => {
+      if (k === "all") {
+        for (let n = 1; n <= totalNights; n += 1) targetNightSet.add(n);
+      } else {
+        const parsed = Number(k);
+        if (Number.isInteger(parsed) && parsed >= 1 && parsed <= totalNights) {
+          targetNightSet.add(parsed);
+        }
       }
-    }
+    });
+    const targetNights = Array.from(targetNightSet).sort((a, b) => a - b);
     if (targetNights.length === 0) return 0;
 
     const isPlaceholderPlace = (placeText) => {
@@ -3452,11 +3570,12 @@
       }
     };
 
+    const isAllMode = rawKeys.includes("all");
     targetNights.forEach((nightNum) => {
       const stayItems = state.schedulesByDay?.[String(nightNum)];
       if (Array.isArray(stayItems)) {
         stayItems.forEach((item, idx) => {
-          if (nightKey === "all" || matchesItemAreaOrRole(item, idx, "stay_day", nightNum)) {
+          if (isAllMode || matchesItemAreaOrRole(item, idx, "stay_day", nightNum)) {
             if (isPlaceholderPlace(item.place)) applyUpdate(item);
           }
         });
@@ -3465,17 +3584,135 @@
       const nextDayItems = state.schedulesByDay?.[String(nightNum + 1)];
       if (Array.isArray(nextDayItems)) {
         nextDayItems.forEach((item, idx) => {
-          if (nightKey === "all" || matchesItemAreaOrRole(item, idx, "next_morning", nightNum)) {
+          if (isAllMode || matchesItemAreaOrRole(item, idx, "next_morning", nightNum)) {
             if (isPlaceholderPlace(item.place)) applyUpdate(item);
           }
         });
       }
     });
 
+    // 연속 연박 구간(N박 차와 N+1박 차가 동일 확정 숙소) 중간 날 불필요한 체크아웃·재체크인 정리
+    for (let n = 1; n < totalNights; n += 1) {
+      const curName = String(state.hotels.confirmedByKey?.[String(n)]?.name || state.hotels.confirmedByKey?.all?.name || "").trim();
+      const nextName = String(state.hotels.confirmedByKey?.[String(n + 1)]?.name || state.hotels.confirmedByKey?.all?.name || "").trim();
+      if (!curName || !nextName || curName !== nextName) continue;
+
+      const midDayKey = String(n + 1);
+      const midItems = state.schedulesByDay?.[midDayKey];
+      if (!Array.isArray(midItems) || midItems.length === 0) continue;
+
+      const cleanedMid = [];
+      let sawEveningReturn = false;
+      midItems.forEach((it) => {
+        const isThisHotel = String(it.place || "").trim() === curName || String(it.mapPlace || "").trim() === curName;
+        if (!isThisHotel) {
+          cleanedMid.push(it);
+          return;
+        }
+        const memoText = String(it.memo || "");
+        const hour = Number((String(it.time || "").match(/^(\d{1,2}):/) || [])[1]);
+        const isAfternoonReCheckIn = Number.isFinite(hour) && hour >= 13 && hour <= 18 && /체크인/.test(memoText);
+        if (isAfternoonReCheckIn) {
+          // 연박 중간일 오후 재체크인 항목 제거
+          return;
+        }
+        if (/체크아웃|코인로커|짐\s*이동/.test(memoText) && Number.isFinite(hour) && hour < 13) {
+          it.memo = `연박 숙소 출발 (체크아웃·짐 이동 불필요 · ${curName})`;
+        }
+        if (Number.isFinite(hour) && hour >= 19) {
+          sawEveningReturn = true;
+        }
+        cleanedMid.push(it);
+      });
+      if (cleanedMid.length !== midItems.length || sawEveningReturn) {
+        state.schedulesByDay[midDayKey] = cleanedMid;
+      }
+    }
+
     return updatedCount;
   }
 
-  function selectRecommendedHotel(slot, rec) {
+  function distributeStayTotalAcrossNights(totalPrice, count) {
+    if (totalPrice === null || totalPrice === undefined || Number.isNaN(Number(totalPrice)) || count <= 0) {
+      return Array(Math.max(1, count)).fill(null);
+    }
+    const cleanTotal = Math.round(Number(totalPrice));
+    if (count === 1) return [cleanTotal];
+    const base = Math.floor(cleanTotal / count);
+    const remainder = cleanTotal - base * count;
+    const shares = [];
+    for (let i = 0; i < count; i += 1) {
+      shares.push(i < remainder ? base + 1 : base);
+    }
+    return shares;
+  }
+
+  function applyHotelConfirmation(slots, effectiveTarget, payload) {
+    const {
+      name,
+      totalPrice,
+      parkingLabel = "주차 확인 필요",
+      roomBasis = "",
+      rating = null,
+      reviews = 0,
+      link = "",
+      rooms = 1,
+    } = payload;
+
+    const targetKeys = Array.isArray(effectiveTarget?.keys) && effectiveTarget.keys.length > 0
+      ? effectiveTarget.keys
+      : ["1"];
+    const nightsCount = targetKeys.length;
+    const shares = distributeStayTotalAcrossNights(totalPrice, nightsCount);
+
+    targetKeys.forEach((k, idx) => {
+      const slotForKey = slots.find((s) => s.key === k) || effectiveTarget;
+      const nightPrice = shares[idx];
+      const nightRooms = Math.max(1, Math.min(4, Number(rooms || getRoomsForNightKey(k)) || 1));
+      state.hotels.confirmedByKey[k] = {
+        name,
+        price: nightPrice,
+        stayTotalPrice: totalPrice !== null && totalPrice !== undefined ? Math.round(Number(totalPrice)) : null,
+        stayNightsCount: nightsCount,
+        stayGroupLabel: nightsCount >= 2 ? effectiveTarget.label : "",
+        stayGroupKeys: nightsCount >= 2 ? [...targetKeys] : [],
+        rooms: nightRooms,
+        roomBasis: String(roomBasis || (nightRooms >= 2 ? `${nightRooms}객실 합계` : "")).trim(),
+        parkingLabel,
+        rating,
+        reviews,
+        link,
+        checkInDate: slotForKey.checkInDate,
+        checkOutDate: slotForKey.checkOutDate,
+        groupCheckInDate: effectiveTarget.checkInDate,
+        groupCheckOutDate: effectiveTarget.checkOutDate,
+      };
+
+      if (nightPrice !== null) {
+        syncHotelExpense(k, slotForKey.label || `${k}박 차`, name, nightPrice, nightsCount);
+      }
+    });
+
+    const syncedScheduleCount = syncConfirmedHotelToSchedules(
+      targetKeys,
+      name,
+      effectiveTarget.area || getLocationForNightKey(targetKeys[0])
+    );
+
+    isEditingHotel = false;
+    setHotelResultsCollapsed(effectiveTarget.cacheKey || targetKeys[0], true);
+    showHint(el.hotelConfirmHint, "");
+    saveState();
+    renderHotels();
+    renderAiItineraryPanel();
+    renderSchedules();
+    renderExpenses();
+    return syncedScheduleCount;
+  }
+
+  function selectRecommendedHotel(slot, rec, effectiveTarget = null) {
+    const slots = getHotelNightSlots();
+    const target = effectiveTarget || getEffectiveHotelTarget(slots, slot);
     const priceVal =
       rec.totalPrice !== null && rec.totalPrice !== undefined && !Number.isNaN(Number(rec.totalPrice))
         ? Math.round(Number(rec.totalPrice))
@@ -3483,45 +3720,32 @@
 
     const hotelName = rec.name || "";
     const activeRooms = Math.max(1, Math.min(4, Number(rec.rooms || getRoomsForNightKey(slot.key)) || 1));
-    state.hotels.confirmedByKey[slot.key] = {
+    const syncedScheduleCount = applyHotelConfirmation(slots, target, {
       name: hotelName,
-      price: priceVal,
-      rooms: activeRooms,
-      roomBasis: String(rec.roomBasis || "").trim(),
+      totalPrice: priceVal,
       parkingLabel: rec.parkingLabel || "주차 확인 필요",
+      roomBasis: String(rec.roomBasis || "").trim(),
       rating: rec.rating,
       reviews: rec.reviews || 0,
       link: rec.link || "",
-      checkInDate: slot.checkInDate,
-      checkOutDate: slot.checkOutDate,
-    };
-    isEditingHotel = false;
+      rooms: activeRooms,
+    });
 
-    if (priceVal !== null) {
-      syncHotelExpense(slot.key, slot.label, hotelName, priceVal);
-    }
-
-    const syncedScheduleCount = syncConfirmedHotelToSchedules(
-      slot.key,
-      hotelName,
-      getLocationForNightKey(slot.key)
-    );
-
-    setHotelResultsCollapsed(slot.key, true);
-    showHint(el.hotelConfirmHint, "");
-    saveState();
-    renderHotels();
-    renderAiItineraryPanel();
-    renderSchedules();
-    renderExpenses();
     el.confirmedHotelBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    if (syncedScheduleCount > 0) {
+    if (target?.isConsecutiveGroup) {
+      showToast(
+        `${target.label}에 "${hotelName}"이(가) 일괄 확정·균등 배분되었습니다.${syncedScheduleCount > 0 ? ` (일정 ${syncedScheduleCount}곳 반영)` : ""}`
+      );
+    } else if (syncedScheduleCount > 0) {
       showToast(`확정 숙소("${hotelName}")가 일정표 ${syncedScheduleCount}곳에 자동 반영되었습니다.`);
     }
   }
 
-  function renderHotelRecommendationsForSlot(slot) {
-    const data = state.hotels?.recommendationsByKey?.[slot.key];
+  function renderHotelRecommendationsForSlot(slot, effectiveTarget = null) {
+    const cacheKey = effectiveTarget?.cacheKey || slot.key;
+    const data =
+      state.hotels?.recommendationsByKey?.[cacheKey] ||
+      state.hotels?.recommendationsByKey?.[slot.key];
     if (!data || !Array.isArray(data.recommendations) || data.recommendations.length === 0) {
       el.hotelResultsWrap.hidden = true;
       el.hotelRecommendList.innerHTML = "";
@@ -3530,10 +3754,12 @@
 
     const adults = Math.max(1, Math.min(8, Number(data.adults || getCurrentAdults()) || 1));
     const rooms = Math.max(1, Math.min(4, Number(data.rooms || getRoomsForNightKey(slot.key)) || 1));
+    const nightsCount = Math.max(1, Number(data.nightsCount || effectiveTarget?.nightsCount || 1) || 1);
     const list = data.recommendations;
-    el.hotelResultsTitle.textContent = `${slot.label} AI 체급별 가성비 숙소 추천 TOP ${list.length}`;
+    const titleScope = effectiveTarget?.label || slot.label;
+    el.hotelResultsTitle.textContent = `${titleScope} AI 체급별 가성비 숙소 추천 TOP ${list.length}`;
     el.hotelResultsSummary.textContent = data.summary || "컨셉·체급 내 가성비·주차·동선을 종합 분석한 결과입니다.";
-    el.hotelResultsMeta.textContent = `성인 ${adults}명 · ${rooms}객실 · ${data.totalFound || list.length}개 중 TOP ${list.length}`;
+    el.hotelResultsMeta.textContent = `성인 ${adults}명 · ${rooms}객실${nightsCount >= 2 ? ` · ${nightsCount}연박` : ""} · ${data.totalFound || list.length}개 중 TOP ${list.length}`;
     el.hotelRecommendList.innerHTML = "";
 
     list.forEach((rec) => {
@@ -3602,7 +3828,19 @@
       const recRooms = Math.max(1, Math.min(4, Number(rec.rooms || rooms) || 1));
       const basisLabel = rec.roomBasis || (recRooms >= 2 ? `${recRooms}객실 합계` : "");
       if (rec.totalPrice) {
-        if (adults >= 2 || recRooms >= 2) {
+        if (nightsCount >= 2) {
+          priceStrong.textContent = `${nightsCount}연박 총 ${formatCurrency(rec.totalPrice)} (${recRooms}객실)`;
+          priceWrap.appendChild(priceStrong);
+          const avgNight = rec.avgPerNightPrice || Math.round(rec.totalPrice / nightsCount);
+          const perPerson = rec.perPersonPrice || Math.round(rec.totalPrice / adults);
+          const sub = document.createElement("span");
+          sub.className = "ai-flight-price-sub";
+          const subParts = [`1박 평균 ${formatCurrency(avgNight)}`];
+          if (basisLabel) subParts.push(basisLabel);
+          if (adults >= 2) subParts.push(`1인 약 ${formatCurrency(perPerson)}`);
+          sub.textContent = subParts.join(" · ");
+          priceWrap.appendChild(sub);
+        } else if (adults >= 2 || recRooms >= 2) {
           priceStrong.textContent = recRooms >= 2
             ? `${adults}명 · ${recRooms}실 총 ${formatCurrency(rec.totalPrice)}`
             : `${adults}명 총 ${formatCurrency(rec.totalPrice)}`;
@@ -3671,8 +3909,8 @@
       const selectBtn = document.createElement("button");
       selectBtn.type = "button";
       selectBtn.className = "btn-select-ai-flight";
-      selectBtn.textContent = "이 숙소 선택";
-      selectBtn.addEventListener("click", () => selectRecommendedHotel(slot, rec));
+      selectBtn.textContent = nightsCount >= 2 ? `이 숙소로 ${nightsCount}연박 확정` : "이 숙소 선택";
+      selectBtn.addEventListener("click", () => selectRecommendedHotel(slot, rec, effectiveTarget));
       actionsDiv.appendChild(selectBtn);
 
       bottomDiv.appendChild(reasonP);
@@ -3683,11 +3921,11 @@
       el.hotelRecommendList.appendChild(li);
     });
 
-    const defaultCollapsed =
-      hotelCollapsedByKey[slot.key] !== undefined
-        ? Boolean(hotelCollapsedByKey[slot.key])
+    const resolvedCollapsed =
+      hotelCollapsedByKey[cacheKey] !== undefined
+        ? Boolean(hotelCollapsedByKey[cacheKey])
         : Boolean(state.hotels?.confirmedByKey?.[slot.key]?.name);
-    setHotelResultsCollapsed(slot.key, defaultCollapsed);
+    setHotelResultsCollapsed(cacheKey, resolvedCollapsed);
     el.hotelResultsWrap.hidden = false;
   }
 
@@ -3864,10 +4102,13 @@
       state.hotels.activeNightKey = activeSlot.key;
     }
 
+    const effectiveTarget = getEffectiveHotelTarget(slots, activeSlot);
     const activeRooms = getRoomsForNightKey(activeSlot.key);
-    el.hotelAdultsBadge.textContent = formatHotelOccupancyBadge(adults, activeRooms);
+    el.hotelAdultsBadge.textContent = formatHotelOccupancyBadge(adults, activeRooms, activeSlot.label);
 
-    // 박수별 탭 렌더링 (지역명·객실 수·확정 숙소명 함께 표시)
+    const stayGroups = state.hotels.wholeStayMode ? [] : computeConsecutiveStayGroups(slots);
+
+    // 박수별 탭 렌더링 (지역명·객실 수·연박·확정 숙소명 함께 표시)
     el.hotelNightTabs.innerHTML = "";
     slots.forEach((slot) => {
       const btn = document.createElement("button");
@@ -3876,14 +4117,26 @@
       const isConfirmed = Boolean(confirmed?.name);
       const slotArea = getLocationForNightKey(slot.key);
       const slotRooms = getRoomsForNightKey(slot.key);
-      const hasRoomOverride = Boolean(state.hotels.roomsByKey?.[slot.key]);
-      btn.className = "day-tab" + (slot.key === activeSlot.key ? " is-active" : "");
+      const slotGroup = stayGroups.find((g) => g.keys.includes(slot.key));
+      const inActiveGroup = Boolean(
+        !state.hotels.splitConsecutiveStay &&
+          effectiveTarget?.isConsecutiveGroup &&
+          effectiveTarget.keys.includes(slot.key)
+      );
+      btn.className =
+        "day-tab" +
+        (slot.key === activeSlot.key ? " is-active" : "") +
+        (inActiveGroup && slot.key !== activeSlot.key ? " is-group-linked" : "");
       btn.setAttribute("role", "tab");
       btn.setAttribute("aria-selected", slot.key === activeSlot.key ? "true" : "false");
 
       const labelSpan = document.createElement("span");
       labelSpan.className = "day-tab-label";
-      labelSpan.textContent = isConfirmed ? `${slot.label} ✓` : slot.label;
+      const stayMark =
+        !state.hotels.splitConsecutiveStay && slotGroup?.isConsecutiveGroup
+          ? ` (${slotGroup.nightsCount}연박)`
+          : "";
+      labelSpan.textContent = `${slot.label}${stayMark}${isConfirmed ? " ✓" : ""}`;
 
       const dateSpan = document.createElement("span");
       dateSpan.className = "day-tab-date";
@@ -3893,8 +4146,8 @@
       btn.appendChild(dateSpan);
 
       const baseSubText = isConfirmed ? confirmed.name : slotArea;
-      const roomSuffix = slotRooms >= 2 || hasRoomOverride ? `${slotRooms}실` : "";
-      const subText = baseSubText && roomSuffix ? `${baseSubText} · ${roomSuffix}` : (baseSubText || roomSuffix);
+      const roomSuffix = `${slotRooms}실`;
+      const subText = baseSubText ? `${baseSubText} · ${roomSuffix}` : roomSuffix;
       if (subText) {
         const areaSpan = document.createElement("span");
         areaSpan.className = "day-tab-area";
@@ -3916,24 +4169,32 @@
       el.hotelNightTabs.appendChild(btn);
     });
 
-    el.activeNightTitle.textContent = activeSlot.label;
-    el.activeNightDates.textContent = activeSlot.dateRangeText;
+    el.activeNightTitle.textContent = effectiveTarget.label;
+    el.activeNightDates.textContent = effectiveTarget.dateRangeText;
     el.hotelCityLabel.textContent = `${activeSlot.label} 숙박 도시 / 지역`;
     el.applyHotelLocationAllBtn.hidden = Boolean(state.hotels.wholeStayMode) || slots.length <= 1;
+
+    if (el.hotelStayGroupBanner) {
+      if (effectiveTarget.inMultiNightGroup && !state.hotels.wholeStayMode && effectiveTarget.group) {
+        const grp = effectiveTarget.group;
+        el.hotelStayGroupBadge.textContent = `${grp.nights[0]}~${grp.nights[grp.nights.length - 1]}박 차 · ${grp.nightsCount}연박`;
+        el.hotelStayGroupDesc.textContent = state.hotels.splitConsecutiveStay
+          ? `연박 분리 모드: 현재 ${activeSlot.label} 1박 단위로만 따로 조회·확정합니다.`
+          : `"${grp.area}" 연속 체류(${grp.checkInDate}~${grp.checkOutDate})로 묶어 추천·외부조회·일괄 확정합니다.`;
+        if (el.hotelSplitStayToggle) {
+          el.hotelSplitStayToggle.checked = Boolean(state.hotels.splitConsecutiveStay);
+        }
+        el.hotelStayGroupBanner.hidden = false;
+      } else {
+        el.hotelStayGroupBanner.hidden = true;
+      }
+    }
 
     if (el.hotelNightRoomsLabel) {
       el.hotelNightRoomsLabel.textContent = `${activeSlot.label} 객실 수`;
     }
     if (el.hotelNightRoomsSelect) {
-      const followOpt = el.hotelNightRoomsSelect.querySelector('option[value=""]');
-      if (followOpt) {
-        followOpt.textContent = `기본 객실 수 따름 (${defaultRooms}실)`;
-      }
-      const overrideVal = state.hotels.roomsByKey?.[activeSlot.key];
-      el.hotelNightRoomsSelect.value =
-        Number.isInteger(Number(overrideVal)) && Number(overrideVal) >= 1 && Number(overrideVal) <= 4
-          ? String(overrideVal)
-          : "";
+      el.hotelNightRoomsSelect.value = String(activeRooms);
     }
     if (el.hotelNightOccupancyPill) {
       el.hotelNightOccupancyPill.textContent = formatHotelOccupancyBadge(adults, activeRooms);
@@ -3953,8 +4214,13 @@
       el.aiNightAreaReason.hidden = true;
     }
 
-    el.aiRecommendHotelsBtnText.textContent = `${activeSlot.label} AI 맞춤 숙소 추천받기`;
-    el.hotelConfirmSubTitle.textContent = `${activeSlot.label} 확정 숙소`;
+    el.aiRecommendHotelsBtnText.textContent = `${effectiveTarget.label} AI 맞춤 숙소 추천받기`;
+    el.hotelConfirmSubTitle.textContent = `${effectiveTarget.label} 확정 숙소`;
+    if (el.hotelManualPriceLabel) {
+      el.hotelManualPriceLabel.textContent = effectiveTarget.isConsecutiveGroup
+        ? `총 숙박비 (원) · ${effectiveTarget.nightsCount}연박 전체 총액 (박별 균등 배분)`
+        : "총 숙박비 (원)";
+    }
 
     const savedConcept = state.hotels.conceptsByKey[activeSlot.key] || "";
     if (document.activeElement !== el.hotelConceptInput) {
@@ -3987,7 +4253,7 @@
       el.hotelConceptTagsContainer.appendChild(tagBtn);
     });
 
-    renderHotelRecommendationsForSlot(activeSlot);
+    renderHotelRecommendationsForSlot(activeSlot, effectiveTarget);
 
     // 확정 숙소 박스 / 입력 폼
     const confirmed = state.hotels.confirmedByKey[activeSlot.key];
@@ -3999,16 +4265,34 @@
 
     if (showConfirmed) {
       const confRooms = Math.max(1, Math.min(4, Number(confirmed.rooms || activeRooms) || 1));
-      el.confirmedHotelNightBadge.textContent = confRooms >= 2 ? `${activeSlot.label} · ${confRooms}객실` : activeSlot.label;
+      const isGroupedConf = Boolean(confirmed.stayNightsCount >= 2);
+      const badgeLabel = isGroupedConf
+        ? (confirmed.stayGroupLabel || `${confirmed.stayNightsCount}연박`)
+        : activeSlot.label;
+      el.confirmedHotelNightBadge.textContent = confRooms >= 2 ? `${badgeLabel} · ${confRooms}객실` : badgeLabel;
       el.confirmedHotelNameText.textContent = confirmed.name;
       applyParkingBadgeStyle(el.confirmedHotelParkingBadge, confirmed.parkingLabel);
-      el.confirmedHotelDatesText.textContent = activeSlot.dateRangeText;
+      el.confirmedHotelDatesText.textContent =
+        isGroupedConf && confirmed.groupCheckInDate && confirmed.groupCheckOutDate
+          ? `${activeSlot.dateRangeText} (연박 ${confirmed.groupCheckInDate}~${confirmed.groupCheckOutDate})`
+          : activeSlot.dateRangeText;
       el.confirmedHotelRatingText.textContent = confirmed.rating
         ? `★ ${confirmed.rating}${confirmed.reviews ? ` (리뷰 ${Number(confirmed.reviews).toLocaleString("ko-KR")})` : ""}`
         : "";
 
       if (confirmed.price !== null && confirmed.price !== undefined) {
-        if (adults >= 2 || confRooms >= 2) {
+        if (isGroupedConf) {
+          el.confirmedHotelPriceText.textContent = `${activeSlot.label} 배분 ${formatCurrency(confirmed.price)}`;
+          const subBits = [];
+          if (confirmed.stayTotalPrice !== null && confirmed.stayTotalPrice !== undefined) {
+            subBits.push(`${confirmed.stayNightsCount}연박 총 ${formatCurrency(confirmed.stayTotalPrice)}`);
+          }
+          if (confirmed.roomBasis) subBits.push(confirmed.roomBasis);
+          else if (confRooms >= 2) subBits.push(`${confRooms}객실`);
+          if (adults >= 2) subBits.push(`1박·1인 약 ${formatCurrency(Math.round(confirmed.price / adults))}`);
+          el.confirmedHotelPricePerPerson.textContent = subBits.join(" · ");
+          el.confirmedHotelPricePerPerson.hidden = subBits.length === 0;
+        } else if (adults >= 2 || confRooms >= 2) {
           el.confirmedHotelPriceText.textContent = confRooms >= 2
             ? `${adults}명 · ${confRooms}실 총 ${formatCurrency(confirmed.price)}`
             : `${adults}명 총 ${formatCurrency(confirmed.price)}`;
@@ -4042,7 +4326,12 @@
         el.hotelManualName.value = confirmed?.name || "";
       }
       if (document.activeElement !== el.hotelManualPrice) {
-        el.hotelManualPrice.value = confirmed?.price !== null && confirmed?.price !== undefined ? String(confirmed.price) : "";
+        const defaultFormPrice =
+          effectiveTarget.isConsecutiveGroup && confirmed?.stayTotalPrice !== null && confirmed?.stayTotalPrice !== undefined
+            ? confirmed.stayTotalPrice
+            : confirmed?.price;
+        el.hotelManualPrice.value =
+          defaultFormPrice !== null && defaultFormPrice !== undefined ? String(defaultFormPrice) : "";
       }
       el.hotelManualParking.value = confirmed?.parkingLabel || "주차 확인 필요";
     }
@@ -5852,13 +6141,16 @@
     }
     showHint(el.hotelErrorHint, "");
     saveState();
-
-    // 현재 탭의 지역 라벨 실시간 업데이트
-    const activeTabArea = el.hotelNightTabs.querySelector(".day-tab.is-active .day-tab-area");
-    if (activeTabArea && !state.hotels.confirmedByKey[key]?.name) {
-      activeTabArea.textContent = val.trim() || getDefaultBaseCity();
-    }
+    renderHotels();
   });
+
+  if (el.hotelSplitStayToggle) {
+    el.hotelSplitStayToggle.addEventListener("change", () => {
+      state.hotels.splitConsecutiveStay = Boolean(el.hotelSplitStayToggle.checked);
+      saveState();
+      renderHotels();
+    });
+  }
 
   el.applyHotelLocationAllBtn.addEventListener("click", () => {
     const key = state.hotels.activeNightKey || "1";
@@ -5888,23 +6180,39 @@
   if (el.hotelDefaultRooms) {
     el.hotelDefaultRooms.addEventListener("change", (e) => {
       const val = Math.max(1, Math.min(4, Math.round(Number(e.target.value) || 1)));
-      state.hotels.defaultRooms = val;
+      state.hotels.defaultRoomCount = val;
       state.hotels.defaultRoomsManual = true;
       saveState();
       renderHotels();
     });
   }
 
+  if (el.applyHotelRoomsAllBtn) {
+    el.applyHotelRoomsAllBtn.addEventListener("click", () => {
+      const targetRooms = getDefaultRooms();
+      if (!state.hotels.roomsByKey || typeof state.hotels.roomsByKey !== "object") {
+        state.hotels.roomsByKey = {};
+      }
+      const slots = getHotelNightSlots();
+      slots.forEach((slot) => {
+        state.hotels.roomsByKey[slot.key] = targetRooms;
+      });
+      state.hotels.roomsByKey.all = targetRooms;
+      saveState();
+      renderHotels();
+      showToast(`모든 박 차 객실 수가 ${targetRooms}실로 일괄 적용되었습니다.`);
+    });
+  }
+
   if (el.hotelNightRoomsSelect) {
     el.hotelNightRoomsSelect.addEventListener("change", (e) => {
       const key = state.hotels.activeNightKey || "1";
-      const raw = String(e.target.value || "").trim();
-      if (!raw) {
-        delete state.hotels.roomsByKey[key];
-      } else {
-        const val = Math.max(1, Math.min(4, Math.round(Number(raw) || 1)));
-        state.hotels.roomsByKey[key] = val;
+      const val = Math.max(1, Math.min(4, Math.round(Number(e.target.value) || 1)));
+      if (!state.hotels.roomsByKey || typeof state.hotels.roomsByKey !== "object") {
+        state.hotels.roomsByKey = {};
       }
+      // 오직 현재 선택된 박(activeNightKey)의 독립 roomCount만 수정
+      state.hotels.roomsByKey[key] = val;
       saveState();
       renderHotels();
     });
@@ -5929,7 +6237,8 @@
         openKoreanCalendar("start");
         return;
       }
-      const city = getLocationForNightKey(activeSlot.key).trim();
+      const effectiveTarget = getEffectiveHotelTarget(slots, activeSlot);
+      const city = (effectiveTarget.area || getLocationForNightKey(activeSlot.key)).trim();
       if (!city) {
         showHint(el.hotelErrorHint, "숙박 도시 또는 지역을 입력해 주세요. (예: 삿포로역·스스키노, 오사카)");
         el.hotelCity.focus();
@@ -5941,8 +6250,8 @@
       const url = buildHotelSearchUrl(
         provider,
         city,
-        activeSlot.checkInDate,
-        activeSlot.checkOutDate,
+        effectiveTarget.checkInDate,
+        effectiveTarget.checkOutDate,
         getCurrentAdults(),
         concept,
         rooms
@@ -5954,8 +6263,11 @@
   });
 
   el.hotelResultsToggleBtn.addEventListener("click", () => {
-    const key = state.hotels.activeNightKey || "1";
-    setHotelResultsCollapsed(key, !hotelCollapsedByKey[key]);
+    const slots = getHotelNightSlots();
+    const activeSlot = slots.find((s) => s.key === state.hotels.activeNightKey) || slots[0];
+    const effectiveTarget = activeSlot ? getEffectiveHotelTarget(slots, activeSlot) : null;
+    const cacheKey = effectiveTarget?.cacheKey || state.hotels.activeNightKey || "1";
+    setHotelResultsCollapsed(cacheKey, !hotelCollapsedByKey[cacheKey]);
   });
 
   el.aiRecommendHotelsBtn.addEventListener("click", async () => {
@@ -5968,7 +6280,8 @@
       return;
     }
 
-    const city = getLocationForNightKey(activeSlot.key).trim();
+    const effectiveTarget = getEffectiveHotelTarget(slots, activeSlot);
+    const city = (effectiveTarget.area || getLocationForNightKey(activeSlot.key)).trim();
     if (!city) {
       showHint(el.hotelErrorHint, "숙박 도시 또는 지역을 입력해 주세요. (예: 삿포로역·스스키노, 오사카)");
       el.hotelCity.focus();
@@ -5983,13 +6296,15 @@
       return;
     }
 
-    const dayKey = String(activeSlot.nightNum || 1);
-    const nextDayKey = String((activeSlot.nightNum || 1) + 1);
+    const firstNight = effectiveTarget.nights?.[0] || activeSlot.nightNum || 1;
+    const lastNight = effectiveTarget.nights?.[effectiveTarget.nights.length - 1] || firstNight;
+    const dayKey = String(firstNight);
+    const nextDayKey = String(lastNight + 1);
     const daySchedules = Array.isArray(state.schedulesByDay[dayKey]) ? state.schedulesByDay[dayKey] : [];
     const nextDaySchedules = Array.isArray(state.schedulesByDay[nextDayKey]) ? state.schedulesByDay[nextDayKey] : [];
 
     el.aiRecommendHotelsBtn.disabled = true;
-    el.aiRecommendHotelsBtnText.textContent = `${activeSlot.label} 실시간 숙소 조회 및 AI 분석 중...`;
+    el.aiRecommendHotelsBtnText.textContent = `${effectiveTarget.label} 실시간 숙소 조회 및 AI 분석 중...`;
     el.hotelRecommendLoading.hidden = false;
     el.hotelResultsWrap.hidden = true;
 
@@ -5999,9 +6314,10 @@
         headers: buildApiAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           city,
-          checkInDate: activeSlot.checkInDate,
-          checkOutDate: activeSlot.checkOutDate,
-          nightLabel: activeSlot.label,
+          checkInDate: effectiveTarget.checkInDate,
+          checkOutDate: effectiveTarget.checkOutDate,
+          nightLabel: effectiveTarget.label,
+          isConsecutiveStay: effectiveTarget.isConsecutiveGroup,
           adults: getCurrentAdults(),
           rooms: getRoomsForNightKey(activeSlot.key),
           concept: (state.hotels.conceptsByKey[activeSlot.key] || "").trim(),
@@ -6019,10 +6335,11 @@
       if (!state.hotels.recommendationsByKey || typeof state.hotels.recommendationsByKey !== "object") {
         state.hotels.recommendationsByKey = {};
       }
-      state.hotels.recommendationsByKey[activeSlot.key] = data;
-      hotelCollapsedByKey[activeSlot.key] = false;
+      const cacheKey = effectiveTarget.cacheKey || activeSlot.key;
+      state.hotels.recommendationsByKey[cacheKey] = data;
+      hotelCollapsedByKey[cacheKey] = false;
       saveState();
-      renderHotelRecommendationsForSlot(activeSlot);
+      renderHotelRecommendationsForSlot(activeSlot, effectiveTarget);
     } catch (err) {
       const msg =
         err && err.message === "Failed to fetch"
@@ -6031,7 +6348,7 @@
       showHint(el.hotelErrorHint, msg);
     } finally {
       el.aiRecommendHotelsBtn.disabled = false;
-      el.aiRecommendHotelsBtnText.textContent = `${activeSlot.label} AI 맞춤 숙소 추천받기`;
+      el.aiRecommendHotelsBtnText.textContent = `${effectiveTarget.label} AI 맞춤 숙소 추천받기`;
       el.hotelRecommendLoading.hidden = true;
     }
   });
@@ -6043,6 +6360,7 @@
     const slots = getHotelNightSlots();
     const activeSlot = slots.find((s) => s.key === state.hotels.activeNightKey) || slots[0];
     if (!activeSlot) return;
+    const effectiveTarget = getEffectiveHotelTarget(slots, activeSlot);
 
     const name = el.hotelManualName.value.trim();
     const rawPrice = el.hotelManualPrice.value.trim();
@@ -6067,36 +6385,22 @@
 
     const prev = state.hotels.confirmedByKey[activeSlot.key] || {};
     const activeRooms = getRoomsForNightKey(activeSlot.key);
-    state.hotels.confirmedByKey[activeSlot.key] = {
+    const syncedScheduleCount = applyHotelConfirmation(slots, effectiveTarget, {
       name,
-      price: parsedPrice,
-      rooms: activeRooms,
-      roomBasis: prev.roomBasis || (activeRooms >= 2 ? `${activeRooms}객실 합계` : ""),
+      totalPrice: parsedPrice,
       parkingLabel,
+      roomBasis: prev.roomBasis || (activeRooms >= 2 ? `${activeRooms}객실 합계` : ""),
       rating: prev.rating || null,
       reviews: prev.reviews || 0,
       link: prev.link || "",
-      checkInDate: activeSlot.checkInDate,
-      checkOutDate: activeSlot.checkOutDate,
-    };
-    isEditingHotel = false;
+      rooms: activeRooms,
+    });
 
-    if (parsedPrice !== null) {
-      syncHotelExpense(activeSlot.key, activeSlot.label, name, parsedPrice);
-    }
-
-    const syncedScheduleCount = syncConfirmedHotelToSchedules(
-      activeSlot.key,
-      name,
-      getLocationForNightKey(activeSlot.key)
-    );
-
-    saveState();
-    renderHotels();
-    renderAiItineraryPanel();
-    renderSchedules();
-    renderExpenses();
-    if (syncedScheduleCount > 0) {
+    if (effectiveTarget.isConsecutiveGroup) {
+      showToast(
+        `${effectiveTarget.label}에 "${name}"이(가) 일괄 확정·균등 배분되었습니다.${syncedScheduleCount > 0 ? ` (일정 ${syncedScheduleCount}곳 반영)` : ""}`
+      );
+    } else if (syncedScheduleCount > 0) {
       showToast(`확정 숙소("${name}")가 일정표 ${syncedScheduleCount}곳에 자동 반영되었습니다.`);
     }
   });
@@ -6116,10 +6420,15 @@
   });
 
   el.clearConfirmedHotelBtn.addEventListener("click", () => {
-    const key = state.hotels.activeNightKey || "1";
-    delete state.hotels.confirmedByKey[key];
-    const sourceKey = `hotel_${key}`;
-    state.expenses = state.expenses.filter((item) => item.source !== sourceKey);
+    const slots = getHotelNightSlots();
+    const activeSlot = slots.find((s) => s.key === state.hotels.activeNightKey) || slots[0];
+    const effectiveTarget = activeSlot ? getEffectiveHotelTarget(slots, activeSlot) : null;
+    const keysToClear = effectiveTarget?.keys || [state.hotels.activeNightKey || "1"];
+    keysToClear.forEach((k) => {
+      delete state.hotels.confirmedByKey[k];
+      const sourceKey = `hotel_${k}`;
+      state.expenses = state.expenses.filter((item) => item.source !== sourceKey);
+    });
     isEditingHotel = false;
     showHint(el.hotelConfirmHint, "");
     saveState();
@@ -6938,8 +7247,11 @@
       return;
     }
 
-    const dayKey = String(activeSlot.nightNum || 1);
-    const nextDayKey = String((activeSlot.nightNum || 1) + 1);
+    const effectiveTarget = getEffectiveHotelTarget(slots, activeSlot);
+    const firstNight = effectiveTarget.nights?.[0] || activeSlot.nightNum || 1;
+    const lastNight = effectiveTarget.nights?.[effectiveTarget.nights.length - 1] || firstNight;
+    const dayKey = String(firstNight);
+    const nextDayKey = String(lastNight + 1);
     const daySchedules = Array.isArray(state.schedulesByDay[dayKey]) ? state.schedulesByDay[dayKey] : [];
     const nextDaySchedules = Array.isArray(state.schedulesByDay[nextDayKey]) ? state.schedulesByDay[nextDayKey] : [];
 
@@ -6956,10 +7268,10 @@
         body: JSON.stringify({
           images: hotelUploadedScreenshots.map((s) => ({ mimeType: s.mimeType, data: s.base64 })),
           travelMode: currentMode,
-          city: getLocationForNightKey(activeSlot.key).trim(),
-          checkInDate: activeSlot.checkInDate,
-          checkOutDate: activeSlot.checkOutDate,
-          nightLabel: activeSlot.label,
+          city: (effectiveTarget.area || getLocationForNightKey(activeSlot.key)).trim(),
+          checkInDate: effectiveTarget.checkInDate,
+          checkOutDate: effectiveTarget.checkOutDate,
+          nightLabel: effectiveTarget.label,
           adults: getCurrentAdults(),
           rooms: getRoomsForNightKey(activeSlot.key),
           concept: (state.hotels.conceptsByKey[activeSlot.key] || "").trim(),
@@ -6974,10 +7286,11 @@
       if (!state.hotels.recommendationsByKey || typeof state.hotels.recommendationsByKey !== "object") {
         state.hotels.recommendationsByKey = {};
       }
-      state.hotels.recommendationsByKey[activeSlot.key] = data;
-      hotelCollapsedByKey[activeSlot.key] = false;
+      const cacheKey = effectiveTarget.cacheKey || activeSlot.key;
+      state.hotels.recommendationsByKey[cacheKey] = data;
+      hotelCollapsedByKey[cacheKey] = false;
       saveState();
-      renderHotelRecommendationsForSlot(activeSlot);
+      renderHotelRecommendationsForSlot(activeSlot, effectiveTarget);
     } catch (err) {
       showHint(el.hotelErrorHint, err.message || "숙소 스크린샷 분석 중 오류가 발생했습니다.");
     } finally {
@@ -9018,10 +9331,11 @@
             const label = k === "all" ? "전체 기간" : `${k}박 차`;
             const rooms = Math.max(1, Math.min(4, Number(h.rooms || getRoomsForNightKey(k)) || 1));
             const roomPart = rooms >= 2 ? ` · ${rooms}객실` : "";
+            const stayPart = Number(h.stayNightsCount) >= 2 && k !== "all" ? ` · ${h.stayNightsCount}연박 균등배분` : "";
             const basisPart = h.roomBasis ? ` (${escapeHtml(h.roomBasis)})` : "";
             const pricePart =
               h.price !== null && h.price !== undefined ? ` · ${formatCurrency(h.price)}` : "";
-            return `<li><strong>${label}${roomPart}</strong>: ${escapeHtml(h.name)} (${escapeHtml(h.parkingLabel || "")}${basisPart}${pricePart})</li>`;
+            return `<li><strong>${label}${roomPart}${stayPart}</strong>: ${escapeHtml(h.name)} (${escapeHtml(h.parkingLabel || "")}${basisPart}${pricePart})</li>`;
           })
           .join("")}</ul>`
       : "<p>확정 숙소 없음</p>";

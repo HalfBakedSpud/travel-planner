@@ -12,7 +12,7 @@
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     crossorigin=""
   >
-  <link rel="stylesheet" href="./styles.css?v=36">
+  <link rel="stylesheet" href="./styles.css?v=37">
 </head>
 <body>
   <div class="app-shell">
@@ -926,12 +926,17 @@
             기본 객실 수
             <span class="label-inline-hint" id="hotelDefaultRoomsHint">(성인 2명당 1실 자동)</span>
           </label>
-          <select id="hotelDefaultRooms" class="input-base">
-            <option value="1">1실 (1객실)</option>
-            <option value="2">2실 (2객실)</option>
-            <option value="3">3실 (3객실)</option>
-            <option value="4">4실 (4객실)</option>
-          </select>
+          <div class="hotel-default-rooms-row">
+            <select id="hotelDefaultRooms" class="input-base">
+              <option value="1">1실 (1객실)</option>
+              <option value="2">2실 (2객실)</option>
+              <option value="3">3실 (3객실)</option>
+              <option value="4">4실 (4객실)</option>
+            </select>
+            <button type="button" class="btn-ghost btn-sm hotel-apply-rooms-btn" id="applyHotelRoomsAllBtn">
+              모든 박에 객실 수 일괄 적용
+            </button>
+          </div>
         </div>
       </div>
 
@@ -949,6 +954,18 @@
           <div class="hotel-night-banner">
             <strong id="activeNightTitle">1박 차</strong>
             <span id="activeNightDates"></span>
+          </div>
+
+          <div class="hotel-stay-group-banner" id="hotelStayGroupBanner" hidden>
+            <div class="hotel-stay-group-info">
+              <span class="hotel-stay-group-badge" id="hotelStayGroupBadge">연박 자동 감지</span>
+              <span class="hotel-stay-group-desc" id="hotelStayGroupDesc"></span>
+            </div>
+            <label class="workday-toggle-label hotel-split-toggle" for="hotelSplitStayToggle">
+              <input type="checkbox" id="hotelSplitStayToggle" class="workday-checkbox">
+              <span class="workday-switch" aria-hidden="true"></span>
+              <span class="hotel-merge-text">연박 분리해서 따로 찾기</span>
+            </label>
           </div>
 
           <div class="ai-night-area-reason" id="aiNightAreaReason" hidden></div>
@@ -970,10 +987,12 @@
           </div>
 
           <div class="field-group hotel-night-rooms-group" id="hotelNightRoomsGroup">
-            <label for="hotelNightRoomsSelect" class="field-label" id="hotelNightRoomsLabel">1박 차 객실 수</label>
+            <label for="hotelNightRoomsSelect" class="field-label">
+              <span id="hotelNightRoomsLabel">1박 차 객실 수</span>
+              <span class="label-inline-hint" id="hotelNightRoomsHint">(현재 박만 독립 적용)</span>
+            </label>
             <div class="hotel-night-rooms-row">
               <select id="hotelNightRoomsSelect" class="input-base hotel-night-rooms-select">
-                <option value="">기본 객실 수 따름 (1실)</option>
                 <option value="1">1실 (1객실)</option>
                 <option value="2">2실 (2객실)</option>
                 <option value="3">3실 (3객실)</option>
@@ -1153,7 +1172,7 @@
                   >
                 </div>
                 <div class="field-group">
-                  <label for="hotelManualPrice" class="field-label">총 숙박비 (원)</label>
+                  <label for="hotelManualPrice" class="field-label" id="hotelManualPriceLabel">총 숙박비 (원)</label>
                   <input
                     type="number"
                     id="hotelManualPrice"
@@ -2038,8 +2057,8 @@
   <div class="app-toast" id="appToast" hidden role="status" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="./holidays.js?v=36"></script>
-  <script src="./airports.js?v=36"></script>
-  <script src="./app.js?v=36"></script>
+  <script src="./holidays.js?v=37"></script>
+  <script src="./airports.js?v=37"></script>
+  <script src="./app.js?v=37"></script>
 </body>
 </html>

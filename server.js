@@ -1075,7 +1075,9 @@ app.post("/api/analyze-flight-screenshots", async (req, res) => {
         stopLabel,
         priceKrw: totalPrice > 0 ? totalPrice : null,
         totalPrice: totalPrice > 0 ? totalPrice : null,
+        avgPerNightPrice: totalPrice > 0 ? Math.round(totalPrice / nightsCount) : null,
         perPersonPrice: perPersonPrice > 0 ? perPersonPrice : null,
+        nightsCount,
         googleFlightsUrl,
         reason: String(item.reason || "").trim(),
         _arrivalClass: arrivalClass,
@@ -1680,6 +1682,7 @@ app.post("/api/recommend-hotels", async (req, res) => {
       checkInDate = "",
       checkOutDate = "",
       nightLabel = "",
+      isConsecutiveStay = false,
       adults: rawAdults = 1,
       rooms: rawRooms = 1,
       concept = "",
@@ -1846,6 +1849,7 @@ app.post("/api/recommend-hotels", async (req, res) => {
           name,
           singleRoomPrice,
           totalPrice,
+          avgPerNightPrice: Math.round(totalPrice / nightsCount),
           perPersonPrice: Math.round(totalPrice / adults),
           rating: typeof prop.overall_rating === "number" ? Number(prop.overall_rating.toFixed(1)) : null,
           reviews: Number(prop.reviews) || 0,
@@ -1888,25 +1892,25 @@ app.post("/api/recommend-hotels", async (req, res) => {
 Google 검색과 아래 후보의 실제 위치(gpsCoordinates·locationHint)를 대조해 지정된 추천 거점("${rawCity}") 중심 반경 1.5km 이내에 실제로 위치한 숙소만 골라 100점 만점의 '체급 내 가성비 점수'를 매기고, 가장 추천하는 상위 최대 5개를 1위부터 선정해 주세요.
 
 [사용자 숙소 조건]
-- 숙박 대상: ${nightLabel || `${nightsCount}박`} (${checkInDate} ~ ${checkOutDate}, 총 ${nightsCount}박)
+- 숙박 형태 및 일정: ${nightsCount >= 2 || isConsecutiveStay ? `연속 ${nightsCount}연박 (${nightLabel || `${nightsCount}연박`}, ${checkInDate} ~ ${checkOutDate})` : `${nightLabel || "1박"} (${checkInDate} ~ ${checkOutDate}, 1박)`}
 - 지정 추천 거점(도시/지역): ${rawCity}
-- 투숙 인원 및 객실 구성: ${roomOccupancyDesc} (주의: 후보 목록의 singleRoomPrice는 1객실 요금이고, totalPrice는 이미 ${rooms}객실 전체 합계·${nightsCount}박 총액입니다.)
+- 투숙 인원 및 객실 구성: ${roomOccupancyDesc} (주의: 후보 목록의 singleRoomPrice는 1객실·${nightsCount}박 기준 요금이고, totalPrice는 이미 **${nightsCount}박 전체 · ${rooms}객실 합계 총액**, avgPerNightPrice는 **1박 평균가(${rooms}객실 기준)**입니다.)
 - 원하는 숙소 컨셉: ${conceptStr || "위치 좋고 깔끔한 가성비 숙소"}
 - 주차 조건: ${parkingPrefText}
 - 해당 날짜(Day N) 일정: ${dayScheduleText}
-- 다음 날(Day N+1) 일정: ${nextDayScheduleText}
+- 체크아웃/다음 일정: ${nextDayScheduleText}
 
-[엄격한 위치 반경, 객실 수용 조건 및 평가 기준 — 최우선 준수]
+[엄격한 위치 반경, 연박·객실 수용 조건 및 평가 기준 — 최우선 준수]
 1. **[최우선] 추천 거점 반경 1.5km(도보 15분) 이내 엄수**:
    - 반드시 지정된 거점("${rawCity}")의 실제 중심지(핵심 역·온천가·번화가 중심) 기준 **직선/도보 반경 1.5km(도보 15분) 이내**에 위치한 숙소만 추천 목록에 포함하세요.
    - 호텔 이름에 상위 도시명(예: '삿포로' 등)이 들어가더라도, Google 검색 및 gpsCoordinates 기준으로 "${rawCity}" 중심에서 **2km 이상 떨어진 외곽·교외 호텔(예: 미나미구 가와조에 등)은 절대 추천하지 마세요.** (반경 내 후보가 5개 미만이면 외곽 숙소를 억지로 채우지 말고 반경 내 숙소만 반환하세요.)
-2. **객실 구성('몇 인 몇 실') 적합성 필수 검증 (${roomOccupancyDesc})**:
-   - ${rooms === 1 && adults >= 3 ? `현재 1객실에 성인 ${adults}명이 함께 투숙해야 합니다. Google 검색으로 **화실(다다미방), 패밀리룸, 트리플/쿼드룸, 스위트, 레지던스 등 실제로 성인 ${adults}명 1실 투숙이 가능한 객실 타입**을 보유한 숙소만 추천하세요. (2인 이하 정원 전용 비즈니스 호텔 제외)` : `현재 ${rooms}객실 구성(${roomOccupancyDesc})에 맞춰 트윈/더블 등 ${rooms}객실 투숙이 적합한 숙소를 선정하고, ${rooms}객실 전체 합계(${nightsCount}박 총액) 기준으로 가성비를 평가하세요.`}
+2. **객실 구성('몇 인 몇 실') 및 ${nightsCount >= 2 ? "연속 연박" : "숙박"} 적합성 필수 검증 (${roomOccupancyDesc})**:
+   - ${rooms === 1 && adults >= 3 ? `현재 1객실에 성인 ${adults}명이 함께 투숙해야 합니다. Google 검색으로 **화실(다다미방), 패밀리룸, 트리플/쿼드룸, 스위트, 레지던스 등 실제로 성인 ${adults}명 1실 투숙이 가능한 객실 타입**을 보유한 숙소만 추천하세요. (2인 이하 정원 전용 비즈니스 호텔 제외)` : `현재 ${rooms}객실 구성(${roomOccupancyDesc})에 맞춰 트윈/더블 등 ${rooms}객실 투숙이 적합한 숙소를 선정하고, ${nightsCount >= 2 ? `${nightsCount}연박 전체 · ` : ""}${rooms}객실 합계 기준으로 가성비를 평가하세요.`}${nightsCount >= 2 ? `\n   - ${checkInDate}~${checkOutDate} 연속 ${nightsCount}연박 투숙 기준으로 중간 객실 이동 없이 머물기 편한 숙소를 우선 선정하세요.` : ""}
 3. **주차 조건 vs 위치 반경 (${parkingPref === "free_first" ? "무료 주차 우선 예외 규칙 적용" : "일반 규칙"})**:
    - 위치 반경(1.5km 이내)을 항상 최우선으로 지킵니다.
    - 주차 조건이 '무료 주차 우선'일 때는 1.5km 반경 내 무료 주차 가능 호텔을 우선 추천하되, 도심 특성상 1.5km 이내 무료 주차 호텔이 부족하면 **반경 1.5km 이내의 제휴/부설 유료 주차장 보유 호텔**을 추천하면서 1박 예상 주차 요금을 \`parkingNote\`와 \`reason\`에 꼭 명시하세요.
 4. **컨셉 적합도 & 체급 내 가성비 & 동선**:
-   - 요청 컨셉(${conceptStr || "일반 호텔"})의 동급 시세 대비 온천·식사·시설·평점·리뷰 퀄리티와 Day N / Day N+1 일정 이동 편의성을 종합 평가하세요.
+   - 요청 컨셉(${conceptStr || "일반 호텔"})의 동급 시세 대비 온천·식사·시설·평점·리뷰 퀄리티와 일정 이동 편의성을 종합 평가하세요.
 
 [조회된 숙소 후보 목록]
 ${JSON.stringify(candidatesForPrompt, null, 2)}
@@ -1994,7 +1998,9 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
         reviews: cand.reviews,
         hotelClass: cand.hotelClass,
         totalPrice: cand.totalPrice,
+        avgPerNightPrice: cand.avgPerNightPrice,
         perPersonPrice: cand.perPersonPrice,
+        nightsCount,
         link: cand.link,
         reason: String(rec.reason || "").trim(),
       });
@@ -2531,6 +2537,7 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
       checkInDate = "",
       checkOutDate = "",
       nightLabel = "",
+      isConsecutiveStay = false,
       adults: rawAdults = 1,
       rooms: rawRooms = 1,
       concept = "",
@@ -2566,6 +2573,12 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
 
     const adults = Math.max(1, Math.min(8, Math.round(Number(rawAdults) || 1)));
     const rooms = Math.max(1, Math.min(4, Math.round(Number(rawRooms) || 1)));
+    let nightsCount = 1;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(checkInDate) && /^\d{4}-\d{2}-\d{2}$/.test(checkOutDate)) {
+      const inD = new Date(`${checkInDate}T00:00:00`);
+      const outD = new Date(`${checkOutDate}T00:00:00`);
+      nightsCount = Math.max(1, Math.round((outD.getTime() - inD.getTime()) / 86400000));
+    }
     const roomOccupancyDesc =
       rooms === 1
         ? `성인 ${adults}명 · 1객실 (${adults}인 1실)`
@@ -2724,7 +2737,9 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
         rating: typeof item.rating === "number" && item.rating > 0 ? Number(item.rating.toFixed(1)) : null,
         reviews: Number(item.reviews) || 0,
         totalPrice: totalPrice > 0 ? totalPrice : null,
+        avgPerNightPrice: totalPrice > 0 ? Math.round(totalPrice / nightsCount) : null,
         perPersonPrice: perPersonPrice > 0 ? perPersonPrice : null,
+        nightsCount,
         link,
         reason: String(item.reason || "").trim(),
       });
@@ -2744,6 +2759,7 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
       source: "screenshots",
       adults,
       rooms,
+      nightsCount,
       modelUsed,
       totalFound: Math.max(Number(parsed.totalExtractedCount) || 0, recommendations.length),
       summary: String(parsed.summary || "").trim(),
