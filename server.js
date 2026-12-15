@@ -24,6 +24,16 @@ function resolveGeminiThinkingLevel(modelName) {
   return "medium";
 }
 
+function formatUsedModelLabel(modelName, thinkingLevel = "") {
+  const cleanModel = String(modelName || "").trim();
+  if (!cleanModel) return "";
+  const cleanLevel = String(thinkingLevel || "").trim().toLowerCase();
+  if (cleanLevel && cleanLevel !== "none" && cleanLevel !== "default") {
+    return `${cleanModel} (${cleanLevel})`;
+  }
+  return cleanModel;
+}
+
 async function generateJsonWithGeminiModels(
   ai,
   {
@@ -38,6 +48,7 @@ async function generateJsonWithGeminiModels(
   }
 ) {
   let lastError = null;
+  const primaryModel = Array.isArray(models) && models.length > 0 ? models[0] : "";
 
   const invokeModel = async (modelName, withSearch) => {
     const thinkingLevel = resolveGeminiThinkingLevel(modelName);
@@ -64,15 +75,17 @@ async function generateJsonWithGeminiModels(
     };
 
     try {
-      return await runWithTimeout({
+      const response = await runWithTimeout({
         ...baseConfig,
         thinkingConfig: { thinkingLevel },
       });
+      return { response, thinkingLevelUsed: thinkingLevel };
     } catch (err) {
       const msg = String(err?.message || "");
       if (/thinkingConfig|thinking_level|thinkingLevel/i.test(msg) && err?.status === 400) {
         console.warn(`[${logTag}] ${modelName} thinkingConfig 미지원 응답으로 제외 재시도`);
-        return await runWithTimeout(baseConfig);
+        const response = await runWithTimeout(baseConfig);
+        return { response, thinkingLevelUsed: "none" };
       }
       throw err;
     }
@@ -86,12 +99,24 @@ async function generateJsonWithGeminiModels(
         console.log(
           `[${logTag}] ${withSearch ? "Grounding" : "JSON"} 호출 시도: ${modelName} (thinkingLevel=${lvl})`
         );
-        const response = await invokeModel(modelName, withSearch);
-        const parsed = extractJsonFromText(response.text);
+        const { response, thinkingLevelUsed } = await invokeModel(modelName, withSearch);
+        const parsed = extractJsonFromText(response.text, logTag);
         if (typeof validate === "function" && !validate(parsed)) {
           throw new Error(`${logTag} 응답 JSON 유효성 검사에 실패했습니다.`);
         }
-        return { parsed, modelUsed: modelName, groundedUsed: withSearch };
+        const fallbackUsed = Boolean(primaryModel && modelName !== primaryModel);
+        const usedModel = formatUsedModelLabel(modelName, thinkingLevelUsed);
+        console.log(
+          `[${logTag}] 응답 완료 - 사용 모델: ${modelName}${fallbackUsed ? ` (폴백: ${primaryModel} -> ${modelName})` : ""}, thinkingLevel: ${thinkingLevelUsed}, 방식: ${withSearch ? "Grounding" : "JSON"}`
+        );
+        return {
+          parsed,
+          modelUsed: modelName,
+          thinkingLevel: thinkingLevelUsed,
+          usedModel,
+          fallbackUsed,
+          groundedUsed: withSearch,
+        };
       } catch (err) {
         console.warn(
           `[${logTag}] ${withSearch ? "Grounding" : "JSON"} ${modelName} 실패:`,
@@ -596,7 +621,7 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
     required: ["summary", "recommendations"],
   };
 
-  const { parsed, modelUsed } = await generateJsonWithGeminiModels(ai, {
+  const { parsed, modelUsed, thinkingLevel, usedModel } = await generateJsonWithGeminiModels(ai, {
     models: ITINERARY_MODELS,
     contents: prompt,
     responseSchema,
@@ -605,7 +630,7 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
     logTag: "Flight AI",
     validate: (json) => Boolean(json && Array.isArray(json.recommendations)),
   });
-  return { parsed, modelUsed };
+  return { parsed, modelUsed, thinkingLevel, usedModel };
 }
 
 app.post("/api/recommend-flights", async (req, res) => {
@@ -747,7 +772,7 @@ app.post("/api/recommend-flights", async (req, res) => {
       : "없음";
 
     const ai = new GoogleGenAI({ apiKey: geminiApiKey });
-    const { parsed, modelUsed } = await rankFlightsWithGemini(
+    const { parsed, modelUsed, thinkingLevel, usedModel } = await rankFlightsWithGemini(
       ai,
       {
         departureCode: dep,
@@ -801,6 +826,8 @@ app.post("/api/recommend-flights", async (req, res) => {
       adults,
       nextDayWorkday,
       modelUsed,
+      thinkingLevel,
+      usedModel,
       totalFound: candidates.length,
       summary: summaryText,
       recommendations,
@@ -915,7 +942,7 @@ ${workdayRule}
   };
 
   const contents = [{ text: prompt }, ...imageParts];
-  const { parsed, modelUsed } = await generateJsonWithGeminiModels(ai, {
+  const { parsed, modelUsed, thinkingLevel, usedModel } = await generateJsonWithGeminiModels(ai, {
     models: ITINERARY_MODELS,
     contents,
     responseSchema,
@@ -924,7 +951,7 @@ ${workdayRule}
     logTag: "Flight Screenshot AI",
     validate: (json) => Boolean(json && Array.isArray(json.recommendations)),
   });
-  return { parsed, modelUsed };
+  return { parsed, modelUsed, thinkingLevel, usedModel };
 }
 
 app.post("/api/analyze-flight-screenshots", async (req, res) => {
@@ -998,7 +1025,7 @@ app.post("/api/analyze-flight-screenshots", async (req, res) => {
     }));
 
     const ai = new GoogleGenAI({ apiKey: geminiApiKey });
-    const { parsed, modelUsed } = await analyzeScreenshotsWithGemini(
+    const { parsed, modelUsed, thinkingLevel, usedModel } = await analyzeScreenshotsWithGemini(
       ai,
       {
         departureCode: dep,
@@ -1117,6 +1144,8 @@ app.post("/api/analyze-flight-screenshots", async (req, res) => {
       adults,
       nextDayWorkday,
       modelUsed,
+      thinkingLevel,
+      usedModel,
       totalFound: Math.max(Number(parsed.totalExtractedCount) || 0, recommendations.length),
       summary: summaryText,
       recommendations,
@@ -1130,19 +1159,75 @@ app.post("/api/analyze-flight-screenshots", async (req, res) => {
   }
 });
 
-function extractJsonFromText(rawText) {
-  const trimmed = String(rawText || "").trim();
-  const withoutFence = trimmed.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-  try {
-    return JSON.parse(withoutFence);
-  } catch {
-    const firstBrace = withoutFence.indexOf("{");
-    const lastBrace = withoutFence.lastIndexOf("}");
-    if (firstBrace >= 0 && lastBrace > firstBrace) {
-      return JSON.parse(withoutFence.slice(firstBrace, lastBrace + 1));
+function extractJsonFromText(rawText, logTag = "AI") {
+  const raw = String(rawText || "");
+  const trimmed = raw.trim();
+  const candidates = [];
+
+  const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+  let fenceMatch;
+  while ((fenceMatch = fenceRegex.exec(trimmed)) !== null) {
+    if (fenceMatch[1] && fenceMatch[1].trim()) {
+      candidates.push(fenceMatch[1].trim());
     }
-    throw new Error("AI 응답에서 유효한 JSON을 추출하지 못했습니다.");
   }
+
+  const withoutFence = trimmed.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  if (withoutFence) candidates.push(withoutFence);
+
+  const scanBalancedJson = (src, openChar, closeChar) => {
+    const startIdx = src.indexOf(openChar);
+    if (startIdx < 0) return null;
+    for (let start = startIdx; start < src.length; start++) {
+      if (src[start] !== openChar) continue;
+      let depth = 0;
+      let inString = false;
+      let escaped = false;
+      for (let i = start; i < src.length; i++) {
+        const ch = src[i];
+        if (inString) {
+          if (escaped) {
+            escaped = false;
+          } else if (ch === "\\") {
+            escaped = true;
+          } else if (ch === '"') {
+            inString = false;
+          }
+          continue;
+        }
+        if (ch === '"') {
+          inString = true;
+        } else if (ch === openChar) {
+          depth += 1;
+        } else if (ch === closeChar) {
+          depth -= 1;
+          if (depth === 0) {
+            const slice = src.slice(start, i + 1);
+            try {
+              return JSON.parse(slice);
+            } catch {
+              break;
+            }
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  for (const cand of candidates) {
+    try {
+      return JSON.parse(cand);
+    } catch {
+      const objParsed = scanBalancedJson(cand, "{", "}");
+      if (objParsed) return objParsed;
+      const arrParsed = scanBalancedJson(cand, "[", "]");
+      if (arrParsed) return arrParsed;
+    }
+  }
+
+  console.warn(`[${logTag}] JSON 파싱 실패 원문(앞 600자):`, trimmed.slice(0, 600));
+  throw new Error("AI 응답에서 유효한 JSON을 추출하지 못했습니다.");
 }
 
 function normalizeVisitStatus(raw) {
@@ -1599,7 +1684,7 @@ ${verificationSourceRule}
     };
 
     const ai = new GoogleGenAI({ apiKey: geminiApiKey });
-    const { parsed, modelUsed, groundedUsed } = await generateJsonWithGeminiModels(ai, {
+    const { parsed, modelUsed, thinkingLevel, usedModel, groundedUsed } = await generateJsonWithGeminiModels(ai, {
       models: ITINERARY_MODELS,
       contents: fullPrompt,
       useSearchTool: true,
@@ -1650,6 +1735,8 @@ ${verificationSourceRule}
     return res.json({
       ok: true,
       modelUsed,
+      thinkingLevel,
+      usedModel,
       groundedUsed,
       recommendedTitle: String(parsed.recommendedTitle || "").trim(),
       recommendedLodgingByNight,
@@ -1677,19 +1764,19 @@ app.post("/api/recommend-hotels", async (req, res) => {
       });
     }
 
-    const {
-      city = "",
-      checkInDate = "",
-      checkOutDate = "",
-      nightLabel = "",
-      isConsecutiveStay = false,
-      adults: rawAdults = 1,
-      rooms: rawRooms = 1,
-      concept = "",
-      parkingPref = "any", // "any" | "required" | "free_first"
-      daySchedules = [],
-      nextDaySchedules = [],
-    } = req.body || {};
+    const body = req.body || {};
+    const city = body.city ?? body.area ?? "";
+    const checkInDate = String(body.checkInDate ?? body.checkIn ?? "").trim();
+    const checkOutDate = String(body.checkOutDate ?? body.checkOut ?? "").trim();
+    const nightLabel = body.nightLabel ?? "";
+    const isConsecutiveStay = Boolean(body.isConsecutiveStay);
+    const rawAdults = body.adults ?? 1;
+    const rawRooms = body.rooms ?? body.roomCount ?? 1;
+    const rawNightsCount = body.nightsCount;
+    const concept = body.concept ?? "";
+    const parkingPref = String(body.parkingPref ?? body.parking ?? "any").trim() || "any"; // "any" | "required" | "free_first"
+    const daySchedules = body.daySchedules ?? [];
+    const nextDaySchedules = body.nextDaySchedules ?? [];
 
     const rawCity = String(city).trim();
     if (!rawCity) {
@@ -1709,7 +1796,8 @@ app.post("/api/recommend-hotels", async (req, res) => {
 
     const inDate = new Date(`${checkInDate}T00:00:00`);
     const outDate = new Date(`${checkOutDate}T00:00:00`);
-    const nightsCount = Math.max(1, Math.round((outDate.getTime() - inDate.getTime()) / 86400000));
+    const computedNights = Math.max(1, Math.round((outDate.getTime() - inDate.getTime()) / 86400000));
+    const nightsCount = Math.max(1, Number(rawNightsCount) || computedNights);
     const adults = Math.max(1, Math.min(8, Math.round(Number(rawAdults) || 1)));
     const rooms = Math.max(1, Math.min(4, Math.round(Number(rawRooms) || 1)));
     const perRoomAdults = Math.max(1, Math.ceil(adults / rooms));
@@ -1783,9 +1871,13 @@ app.post("/api/recommend-hotels", async (req, res) => {
       properties = Array.isArray(hotelData.properties) ? hotelData.properties : [];
     }
 
-    // 세부 거점명이 너무 좁아 후보가 부족(< 3건)할 때만 상위 토큰으로 후보를 보강하고, 1.5km 이내 필터는 Gemini가 엄격히 판별
-    if (properties.length < 3 && targetCity.includes(" ")) {
-      const parentToken = targetCity.split(" ")[0];
+    // 세부 거점명이 너무 좁아 후보가 부족(< 3건)할 때만 상위 토큰으로 후보를 보강하고, 1.5km~2.5km 범위 내 선별은 Gemini가 판단
+    if (properties.length < 3) {
+      const strippedCity = targetCity
+        .split(" ")[0]
+        .replace(/(?:역|온천|시내|중심|공항|해변|항구)$/, "")
+        .trim();
+      const parentToken = strippedCity || targetCity.split(" ")[0];
       if (parentToken && parentToken !== targetCity) {
         const extraData = await fetchSerpApiHotels({
           engine: "google_hotels",
@@ -1889,7 +1981,7 @@ app.post("/api/recommend-hotels", async (req, res) => {
     const candidatesForPrompt = candidates.map(({ link, ...rest }) => rest);
 
     const prompt = `당신은 숙소 위치 반경 검증과 컨셉·체급별 가성비를 정확히 평가하는 한국인 여행자용 숙소 추천 전문가입니다.
-Google 검색과 아래 후보의 실제 위치(gpsCoordinates·locationHint)를 대조해 지정된 추천 거점("${rawCity}") 중심 반경 1.5km 이내에 실제로 위치한 숙소만 골라 100점 만점의 '체급 내 가성비 점수'를 매기고, 가장 추천하는 상위 최대 5개를 1위부터 선정해 주세요.
+Google 검색과 아래 후보의 실제 위치(gpsCoordinates·locationHint)를 대조해 지정된 추천 거점("${rawCity}") 중심 반경 1.5km 이내 숙소를 최우선으로 고르되, 조건에 맞는 숙소가 5개 미만이면 반경 2.5km 이내 또는 제휴 유료 주차 호텔까지 유연하게 확장하여 **최소 3~5개(후보가 3개 미만이면 전수) 추천 리스트**를 반드시 선정해 주세요.
 
 [사용자 숙소 조건]
 - 숙박 형태 및 일정: ${nightsCount >= 2 || isConsecutiveStay ? `연속 ${nightsCount}연박 (${nightLabel || `${nightsCount}연박`}, ${checkInDate} ~ ${checkOutDate})` : `${nightLabel || "1박"} (${checkInDate} ~ ${checkOutDate}, 1박)`}
@@ -1900,15 +1992,14 @@ Google 검색과 아래 후보의 실제 위치(gpsCoordinates·locationHint)를
 - 해당 날짜(Day N) 일정: ${dayScheduleText}
 - 체크아웃/다음 일정: ${nextDayScheduleText}
 
-[엄격한 위치 반경, 연박·객실 수용 조건 및 평가 기준 — 최우선 준수]
-1. **[최우선] 추천 거점 반경 1.5km(도보 15분) 이내 엄수**:
-   - 반드시 지정된 거점("${rawCity}")의 실제 중심지(핵심 역·온천가·번화가 중심) 기준 **직선/도보 반경 1.5km(도보 15분) 이내**에 위치한 숙소만 추천 목록에 포함하세요.
-   - 호텔 이름에 상위 도시명(예: '삿포로' 등)이 들어가더라도, Google 검색 및 gpsCoordinates 기준으로 "${rawCity}" 중심에서 **2km 이상 떨어진 외곽·교외 호텔(예: 미나미구 가와조에 등)은 절대 추천하지 마세요.** (반경 내 후보가 5개 미만이면 외곽 숙소를 억지로 채우지 말고 반경 내 숙소만 반환하세요.)
-2. **객실 구성('몇 인 몇 실') 및 ${nightsCount >= 2 ? "연속 연박" : "숙박"} 적합성 필수 검증 (${roomOccupancyDesc})**:
-   - ${rooms === 1 && adults >= 3 ? `현재 1객실에 성인 ${adults}명이 함께 투숙해야 합니다. Google 검색으로 **화실(다다미방), 패밀리룸, 트리플/쿼드룸, 스위트, 레지던스 등 실제로 성인 ${adults}명 1실 투숙이 가능한 객실 타입**을 보유한 숙소만 추천하세요. (2인 이하 정원 전용 비즈니스 호텔 제외)` : `현재 ${rooms}객실 구성(${roomOccupancyDesc})에 맞춰 트윈/더블 등 ${rooms}객실 투숙이 적합한 숙소를 선정하고, ${nightsCount >= 2 ? `${nightsCount}연박 전체 · ` : ""}${rooms}객실 합계 기준으로 가성비를 평가하세요.`}${nightsCount >= 2 ? `\n   - ${checkInDate}~${checkOutDate} 연속 ${nightsCount}연박 투숙 기준으로 중간 객실 이동 없이 머물기 편한 숙소를 우선 선정하세요.` : ""}
-3. **주차 조건 vs 위치 반경 (${parkingPref === "free_first" ? "무료 주차 우선 예외 규칙 적용" : "일반 규칙"})**:
-   - 위치 반경(1.5km 이내)을 항상 최우선으로 지킵니다.
-   - 주차 조건이 '무료 주차 우선'일 때는 1.5km 반경 내 무료 주차 가능 호텔을 우선 추천하되, 도심 특성상 1.5km 이내 무료 주차 호텔이 부족하면 **반경 1.5km 이내의 제휴/부설 유료 주차장 보유 호텔**을 추천하면서 1박 예상 주차 요금을 \`parkingNote\`와 \`reason\`에 꼭 명시하세요.
+[위치 반경, 유연한 확장, 연박·객실 수용 조건 및 평가 기준]
+1. **위치 반경 우선 & 3~5개 보장 확장 규칙**:
+   - 1순위: 지정된 거점("${rawCity}") 중심지(핵심 역·온천가·번화가) 기준 **반경 1.5km(도보 15분) 이내**에 위치한 숙소를 가장 높은 순위로 선정하세요.
+   - 2순위(자동 확장): 1.5km 이내에서 컨셉·주차·인원 조건을 모두 만족하는 숙소가 5개 미만일 경우 **절대 0건을 반환하지 말고**, 반경 **2.5km 이내** 또는 차량/택시 10분 이내 인접 권역 후보까지 순차적으로 확장해 **최소 3~5개의 추천 목록을 채워 주세요.** (거리 정보는 \`distanceFromBase\`에 솔직히 명시)
+2. **객실 구성('몇 인 몇 실') 및 ${nightsCount >= 2 ? "연속 연박" : "숙박"} 적합성 평가 (${roomOccupancyDesc})**:
+   - ${rooms === 1 && adults >= 3 ? `현재 1객실에 성인 ${adults}명이 함께 투숙해야 합니다. 화실(다다미방), 패밀리룸, 트리플/쿼드룸, 커넥팅룸 등 성인 ${adults}명 투숙이 가능한 숙소를 우선 선정하되, 후보가 부족하면 2인실 추가 또는 패밀리 스위트 가능 후보를 포함해 최소 3~5개를 구성하세요.` : `현재 ${rooms}객실 구성(${roomOccupancyDesc})에 맞춰 트윈/더블 등 ${rooms}객실 투숙이 적합한 숙소를 선정하고, ${nightsCount >= 2 ? `${nightsCount}연박 전체 · ` : ""}${rooms}객실 합계 기준으로 가성비를 평가하세요.`}${nightsCount >= 2 ? `\n   - ${checkInDate}~${checkOutDate} 연속 ${nightsCount}연박 투숙 기준으로 중간 객실 이동 없이 머물기 편한 숙소를 우선 선정하세요.` : ""}
+3. **주차 조건 유연 적용 (${parkingPref === "free_first" ? "무료 주차 우선 예외 규칙 적용" : "일반 규칙"})**:
+   - 무료 주차 호텔을 우선 추천하되, 반경 내 무료 주차 호텔이 5개 미만이면 **부설·제휴 유료 주차장 보유 호텔**을 적극 포함하여 최소 3~5개를 맞추고 예상 주차 요금을 \`parkingNote\`에 명시하세요.
 4. **컨셉 적합도 & 체급 내 가성비 & 동선**:
    - 요청 컨셉(${conceptStr || "일반 호텔"})의 동급 시세 대비 온천·식사·시설·평점·리뷰 퀄리티와 일정 이동 편의성을 종합 평가하세요.
 
@@ -1963,7 +2054,7 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
     };
 
     const ai = new GoogleGenAI({ apiKey: geminiApiKey });
-    const { parsed, modelUsed } = await generateJsonWithGeminiModels(ai, {
+    const { parsed: rawParsed, modelUsed, thinkingLevel, usedModel } = await generateJsonWithGeminiModels(ai, {
       models: ITINERARY_MODELS,
       contents: prompt,
       useSearchTool: true,
@@ -1971,20 +2062,36 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
       temperature: 0.2,
       timeoutMs: 90000,
       logTag: "Hotel AI",
-      validate: (json) => Boolean(json && Array.isArray(json.recommendations)),
+      validate: (json) =>
+        (Array.isArray(json) && json.length > 0) ||
+        Boolean(json && Array.isArray(json.recommendations) && json.recommendations.length > 0),
     });
+
+    const parsed = Array.isArray(rawParsed)
+      ? { summary: "", recommendations: rawParsed }
+      : rawParsed;
 
     const candidateMap = new Map(candidates.map((c) => [c.id, c]));
     const usedIds = new Set();
     const recommendations = [];
+    const defaultBasis = rooms >= 2 ? `${rooms}객실 합계` : adults >= 3 ? `${adults}인 1실` : "1객실";
 
     for (const rec of parsed.recommendations) {
-      const cand = candidateMap.get(Number(rec.candidateId));
+      let cand = candidateMap.get(Number(rec.candidateId));
+      if (!cand && rec.name) {
+        const recNameLower = String(rec.name).trim().toLowerCase();
+        cand = candidates.find(
+          (c) =>
+            !usedIds.has(c.id) &&
+            (c.name.toLowerCase() === recNameLower ||
+              c.name.toLowerCase().includes(recNameLower) ||
+              recNameLower.includes(c.name.toLowerCase()))
+        );
+      }
       if (!cand || usedIds.has(cand.id)) continue;
       usedIds.add(cand.id);
 
       const parkingNote = String(rec.parkingNote || "").trim();
-      const defaultBasis = rooms >= 2 ? `${rooms}객실 합계` : adults >= 3 ? `${adults}인 1실` : "1객실";
       recommendations.push({
         rank: recommendations.length + 1,
         score: Math.max(0, Math.min(100, Math.round(Number(rec.score) || 80))),
@@ -2008,12 +2115,41 @@ ${JSON.stringify(candidatesForPrompt, null, 2)}
       if (recommendations.length >= 5) break;
     }
 
+    if (recommendations.length === 0 && candidates.length > 0) {
+      const fallbackCandidates = [...candidates]
+        .sort((a, b) => (b.rating || 0) - (a.rating || 0) || a.totalPrice - b.totalPrice)
+        .slice(0, 5);
+      fallbackCandidates.forEach((cand, idx) => {
+        recommendations.push({
+          rank: idx + 1,
+          score: Math.max(70, 90 - idx * 4),
+          name: cand.name,
+          parkingLabel: cand.parkingLabel,
+          parkingNote: cand.parkingLabel,
+          roomBasis: defaultBasis,
+          rooms,
+          distanceFromBase: cand.locationHint || rawCity,
+          rating: cand.rating,
+          reviews: cand.reviews,
+          hotelClass: cand.hotelClass,
+          totalPrice: cand.totalPrice,
+          avgPerNightPrice: cand.avgPerNightPrice,
+          perPersonPrice: cand.perPersonPrice,
+          nightsCount,
+          link: cand.link,
+          reason: `${rawCity} 인근 조회 후보 중 평점 및 요금 가성비가 우수한 숙소입니다.\n위치와 주차 조건(${cand.parkingLabel})을 확인해 보세요.`,
+        });
+      });
+    }
+
     return res.json({
       ok: true,
       adults,
       rooms,
       nightsCount,
       modelUsed,
+      thinkingLevel,
+      usedModel,
       totalFound: candidates.length,
       summary: String(parsed.summary || "").trim(),
       recommendations,
@@ -2180,7 +2316,8 @@ ${JSON.stringify(daySummaries, null, 2)}
 
   for (const modelName of ITINERARY_MODELS) {
     try {
-      console.log(`[Art Director AI] 1단계 레이아웃 설계 시도: ${modelName}`);
+      const artThinkingLevel = resolveGeminiThinkingLevel(modelName);
+      console.log(`[Art Director AI] 1단계 레이아웃 설계 시도: ${modelName} (thinkingLevel=${artThinkingLevel})`);
       const response = await ai.models.generateContent({
         model: modelName,
         contents: prompt,
@@ -2188,13 +2325,17 @@ ${JSON.stringify(daySummaries, null, 2)}
           responseMimeType: "application/json",
           responseSchema,
           temperature: 0.25,
-          thinkingConfig: { thinkingLevel: resolveGeminiThinkingLevel(modelName) },
+          thinkingConfig: { thinkingLevel: artThinkingLevel },
         },
       });
       const parsed = extractJsonFromText(response.text);
       if (!parsed || !Array.isArray(parsed.days) || parsed.days.length === 0) {
         throw new Error("아트 디렉터 JSON에 days 배열이 없습니다.");
       }
+      const isFallback = modelName !== ITINERARY_MODELS[0];
+      console.log(
+        `[Art Director AI] 응답 완료 - 사용 모델: ${modelName}${isFallback ? ` (폴백: ${ITINERARY_MODELS[0]} -> ${modelName})` : ""}, thinkingLevel: ${artThinkingLevel}`
+      );
 
       const days = parsed.days.slice(0, 5).map((d, dIdx) => {
         const dayNum = dIdx + 1;
@@ -2468,6 +2609,10 @@ app.post("/api/visualize-itinerary", async (req, res) => {
           imageBase64 = imgPart.inlineData.data;
           imageMime = imgPart.inlineData.mimeType || "image/png";
           modelUsed = modelName;
+          const isFallback = modelName !== NANO_BANANA_MODELS[0];
+          console.log(
+            `[Nano Banana] 응답 완료 - 사용 모델: ${modelName}${isFallback ? ` (폴백: ${NANO_BANANA_MODELS[0]} -> ${modelName})` : ""}, thinkingLevel: default`
+          );
           break;
         } catch (err) {
           console.warn(`[Nano Banana] ${modelName} (${JSON.stringify(imgCfg)}) 실패:`, err.message);
@@ -2499,6 +2644,8 @@ app.post("/api/visualize-itinerary", async (req, res) => {
       ok: true,
       artDirectorModel,
       modelUsed,
+      thinkingLevel: "default",
+      usedModel: formatUsedModelLabel(modelUsed),
       imageUrl: `/generated-visuals/${filename}`,
       imageDataUrl,
       style: validStyle,
@@ -2530,21 +2677,21 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
       });
     }
 
-    const {
-      images = [],
-      travelMode = "domestic",
-      city = "",
-      checkInDate = "",
-      checkOutDate = "",
-      nightLabel = "",
-      isConsecutiveStay = false,
-      adults: rawAdults = 1,
-      rooms: rawRooms = 1,
-      concept = "",
-      parkingPref = "any",
-      daySchedules = [],
-      nextDaySchedules = [],
-    } = req.body || {};
+    const body = req.body || {};
+    const images = body.images ?? [];
+    const travelMode = body.travelMode ?? "domestic";
+    const city = body.city ?? body.area ?? "";
+    const checkInDate = String(body.checkInDate ?? body.checkIn ?? "").trim();
+    const checkOutDate = String(body.checkOutDate ?? body.checkOut ?? "").trim();
+    const nightLabel = body.nightLabel ?? "";
+    const isConsecutiveStay = Boolean(body.isConsecutiveStay);
+    const rawAdults = body.adults ?? 1;
+    const rawRooms = body.rooms ?? body.roomCount ?? 1;
+    const rawNightsCount = body.nightsCount;
+    const concept = body.concept ?? "";
+    const parkingPref = String(body.parkingPref ?? body.parking ?? "any").trim() || "any";
+    const daySchedules = body.daySchedules ?? [];
+    const nextDaySchedules = body.nextDaySchedules ?? [];
 
     if (!Array.isArray(images) || images.length === 0) {
       return res.status(400).json({
@@ -2578,6 +2725,10 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
       const inD = new Date(`${checkInDate}T00:00:00`);
       const outD = new Date(`${checkOutDate}T00:00:00`);
       nightsCount = Math.max(1, Math.round((outD.getTime() - inD.getTime()) / 86400000));
+    }
+    const computedNights = Math.max(1, nightsCount);
+    if (Number(rawNightsCount) > 0) {
+      nightsCount = Math.max(1, Number(rawNightsCount) || computedNights);
     }
     const roomOccupancyDesc =
       rooms === 1
@@ -2668,15 +2819,20 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
     };
 
     const ai = new GoogleGenAI({ apiKey: geminiApiKey });
-    const { parsed, modelUsed } = await generateJsonWithGeminiModels(ai, {
+    const { parsed: rawParsed, modelUsed, thinkingLevel, usedModel } = await generateJsonWithGeminiModels(ai, {
       models: ITINERARY_MODELS,
       contents: [{ text: prompt }, ...validImages],
       responseSchema,
       temperature: 0.2,
       timeoutMs: 75000,
       logTag: "Hotel Screenshot AI",
-      validate: (json) => Boolean(json && Array.isArray(json.recommendations)),
+      validate: (json) =>
+        (Array.isArray(json) && json.length > 0) ||
+        Boolean(json && Array.isArray(json.recommendations) && json.recommendations.length > 0),
     });
+    const parsed = Array.isArray(rawParsed)
+      ? { summary: "", totalExtractedCount: rawParsed.length, recommendations: rawParsed }
+      : rawParsed;
 
     const seen = new Set();
     const recommendations = [];
@@ -2761,6 +2917,8 @@ app.post("/api/analyze-hotel-screenshots", async (req, res) => {
       rooms,
       nightsCount,
       modelUsed,
+      thinkingLevel,
+      usedModel,
       totalFound: Math.max(Number(parsed.totalExtractedCount) || 0, recommendations.length),
       summary: String(parsed.summary || "").trim(),
       recommendations,
@@ -2860,6 +3018,10 @@ ${JSON.stringify(sanitizedPlaces, null, 2)}
         }
         parsed = candidateJson;
         modelUsed = modelName;
+        const isFallback = modelName !== GEMINI_MODELS[0];
+        console.log(
+          `[Geocode AI] 응답 완료 - 사용 모델: ${modelName}${isFallback ? ` (폴백: ${GEMINI_MODELS[0]} -> ${modelName})` : ""}, thinkingLevel: default`
+        );
         break;
       } catch (err) {
         console.warn(`[Geocode AI] 모델 ${modelName} 실패:`, err.message);
@@ -2886,6 +3048,8 @@ ${JSON.stringify(sanitizedPlaces, null, 2)}
     return res.json({
       ok: true,
       modelUsed,
+      thinkingLevel: "default",
+      usedModel: formatUsedModelLabel(modelUsed),
       results,
     });
   } catch (err) {
@@ -3200,6 +3364,10 @@ async function resolveCityCoordinates(city, travelMode, geminiApiKey) {
       });
       const parsed = extractJsonFromText(response.text);
       if (parsed && Number.isFinite(Number(parsed.lat)) && Number.isFinite(Number(parsed.lng))) {
+        const isFallback = modelName !== GEMINI_MODELS[0];
+        console.log(
+          `[Weather Geocode AI] 응답 완료 - 사용 모델: ${modelName}${isFallback ? ` (폴백: ${GEMINI_MODELS[0]} -> ${modelName})` : ""}, thinkingLevel: default`
+        );
         return {
           lat: Number(parsed.lat),
           lng: Number(parsed.lng),
@@ -3342,6 +3510,7 @@ app.post("/api/weather-forecast", async (req, res) => {
     let outfitGuide = "일교차에 대비해 얇은 겉옷과 편한 신발을 준비하세요.";
     let weatherPackingList = ["접이식 우산", "얇은 겉옷"];
     const tipByDate = new Map();
+    let weatherModelUsed = "";
 
     if (geminiApiKey) {
       const ai = new GoogleGenAI({ apiKey: geminiApiKey });
@@ -3397,6 +3566,11 @@ ${weatherContext}
           });
           const gJson = extractJsonFromText(resp.text);
           if (gJson) {
+            weatherModelUsed = modelName;
+            const isFallback = modelName !== GEMINI_MODELS[0];
+            console.log(
+              `[Weather AI] 응답 완료 - 사용 모델: ${modelName}${isFallback ? ` (폴백: ${GEMINI_MODELS[0]} -> ${modelName})` : ""}, thinkingLevel: default`
+            );
             if (gJson.overallSummary) overallSummary = String(gJson.overallSummary).trim();
             if (gJson.outfitGuide) outfitGuide = String(gJson.outfitGuide).trim();
             if (Array.isArray(gJson.weatherPackingList)) {
@@ -3422,6 +3596,9 @@ ${weatherContext}
 
     return res.json({
       ok: true,
+      modelUsed: weatherModelUsed || "",
+      thinkingLevel: weatherModelUsed ? "default" : "",
+      usedModel: formatUsedModelLabel(weatherModelUsed || ""),
       city: coords.name,
       forecastType,
       tempMinOverall,
@@ -3497,7 +3674,7 @@ JSON 형식으로만 반환:
 }`;
 
     const ai = new GoogleGenAI({ apiKey: geminiApiKey });
-    const { parsed, modelUsed } = await generateJsonWithGeminiModels(ai, {
+    const { parsed, modelUsed, thinkingLevel, usedModel } = await generateJsonWithGeminiModels(ai, {
       models: ITINERARY_MODELS,
       contents: prompt,
       useSearchTool: true,
@@ -3514,6 +3691,8 @@ JSON 형식으로만 반환:
     return res.json({
       ok: true,
       modelUsed,
+      thinkingLevel,
+      usedModel,
       planBReason: String(parsed.planBReason || "우천 시 쾌적하게 이동 가능한 실내 명소 중심으로 재구성했습니다.").trim(),
       items: normalizedItems,
     });
@@ -3671,7 +3850,7 @@ JSON 형식으로만 응답:
     };
 
     const ai = new GoogleGenAI({ apiKey: geminiApiKey });
-    const { parsed, modelUsed } = await generateJsonWithGeminiModels(ai, {
+    const { parsed, modelUsed, thinkingLevel, usedModel } = await generateJsonWithGeminiModels(ai, {
       models: ITINERARY_MODELS,
       contents: prompt,
       useSearchTool: true,
@@ -3772,6 +3951,8 @@ JSON 형식으로만 응답:
     return res.json({
       ok: true,
       modelUsed,
+      thinkingLevel,
+      usedModel,
       rentalDays,
       summary: String(parsed.summary || `${targetArea} 일정과 탑승 인원(${safeAdults}명)에 맞춘 등급별 렌트카 추천입니다.`).trim(),
       platformLinks,

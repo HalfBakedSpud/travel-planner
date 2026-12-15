@@ -42,6 +42,7 @@
     lodgingMoveStyle: "auto",
     extraRequest: "",
     includePacking: true,
+    usedModel: "",
   });
 
   const defaultHotelsState = () => ({
@@ -504,7 +505,9 @@
     hotelResultsTitle: document.getElementById("hotelResultsTitle"),
     hotelResultsSummary: document.getElementById("hotelResultsSummary"),
     hotelResultsMeta: document.getElementById("hotelResultsMeta"),
+    hotelUsedModelBadge: document.getElementById("hotelUsedModelBadge"),
     hotelResultsToggleBtn: document.getElementById("hotelResultsToggleBtn"),
+    hotelRecommendEmpty: document.getElementById("hotelRecommendEmpty"),
     hotelRecommendList: document.getElementById("hotelRecommendList"),
     hotelConfirmSubTitle: document.getElementById("hotelConfirmSubTitle"),
     confirmedHotelBox: document.getElementById("confirmedHotelBox"),
@@ -617,6 +620,7 @@
     weatherDailyStrip: document.getElementById("weatherDailyStrip"),
     addWeatherPackingBtn: document.getElementById("addWeatherPackingBtn"),
     activeDayWeatherBadge: document.getElementById("activeDayWeatherBadge"),
+    itineraryUsedModelBadge: document.getElementById("itineraryUsedModelBadge"),
     openRainyPlanBBtn: document.getElementById("openRainyPlanBBtn"),
     reverifyLodgingRouteBtn: document.getElementById("reverifyLodgingRouteBtn"),
 
@@ -1288,6 +1292,7 @@
           : "auto",
         extraRequest: typeof rawAiItinerary.extraRequest === "string" ? rawAiItinerary.extraRequest : "",
         includePacking: rawAiItinerary.includePacking !== undefined ? Boolean(rawAiItinerary.includePacking) : true,
+        usedModel: typeof rawAiItinerary.usedModel === "string" ? rawAiItinerary.usedModel : "",
       },
       hotels: {
         city: typeof rawHotels.city === "string" ? rawHotels.city : "",
@@ -1777,6 +1782,20 @@
     return buildMapSearchQuery(cleanPlace || rawPlace, fallbackCity);
   }
 
+  function formatUsedModelLabel(dataOrStr) {
+    if (!dataOrStr) return "";
+    if (typeof dataOrStr === "string") return dataOrStr.trim();
+    const direct = String(dataOrStr.usedModel || "").trim();
+    if (direct) return direct;
+    const model = String(dataOrStr.modelUsed || "").trim();
+    if (!model) return "";
+    const level = String(dataOrStr.thinkingLevel || "").trim().toLowerCase();
+    if (level && level !== "none" && level !== "default") {
+      return `${model} (${level})`;
+    }
+    return model;
+  }
+
   function renderSchedules() {
     const start = parseLocalDate(state.startDate);
     const end = parseLocalDate(state.endDate);
@@ -1784,6 +1803,7 @@
     if (!start || !end) {
       el.activeDaySubtitle.textContent = "출발일과 도착일을 선택해 주세요";
       el.activeDayWeatherBadge.hidden = true;
+      if (el.itineraryUsedModelBadge) el.itineraryUsedModelBadge.hidden = true;
       el.openRainyPlanBBtn.hidden = true;
       if (el.reverifyLodgingRouteBtn) el.reverifyLodgingRouteBtn.hidden = true;
       el.dayScheduleCount.hidden = true;
@@ -1842,6 +1862,16 @@
     );
     if (el.reverifyLodgingRouteBtn) {
       el.reverifyLodgingRouteBtn.hidden = !(hasConfirmedHotel && hasAnySchedule);
+    }
+    if (el.itineraryUsedModelBadge) {
+      const modelLabel = hasAnySchedule ? formatUsedModelLabel(state.aiItinerary?.usedModel) : "";
+      if (modelLabel) {
+        el.itineraryUsedModelBadge.textContent = `AI 모델: ${modelLabel}`;
+        el.itineraryUsedModelBadge.hidden = false;
+      } else {
+        el.itineraryUsedModelBadge.textContent = "";
+        el.itineraryUsedModelBadge.hidden = true;
+      }
     }
 
     if (items.length === 0) {
@@ -3414,22 +3444,58 @@
       .replace(/[·,/|()]+/g, " ")
       .replace(/\s+/g, " ")
       .trim();
+    const cleanConcept = String(concept || "").trim();
     const qCity = encodeURIComponent(cleanCity);
-    const roomQuerySuffix = safeRooms >= 2 ? ` ${safeRooms}객실` : "";
-    const qWithConcept = encodeURIComponent(
-      `${concept ? `${cleanCity} ${concept}` : cleanCity}${roomQuerySuffix}`.trim()
-    );
+    let los = 1;
+    if (checkIn && checkOut) {
+      const inMs = new Date(`${checkIn}T00:00:00`).getTime();
+      const outMs = new Date(`${checkOut}T00:00:00`).getTime();
+      if (Number.isFinite(inMs) && Number.isFinite(outMs) && outMs > inMs) {
+        los = Math.max(1, Math.round((outMs - inMs) / 86400000));
+      }
+    }
+
     if (provider === "google") {
-      return `https://www.google.com/travel/hotels/${qCity}?q=${qWithConcept}&checkin=${checkIn}&checkout=${checkOut}&adults=${safeAdults}&rooms=${safeRooms}&hl=ko&curr=KRW`;
+      const googleBase = cleanCity.includes("호텔") ? cleanCity : `${cleanCity} 호텔`;
+      const googleQuery = `${googleBase}${cleanConcept ? ` ${cleanConcept}` : ""}`.trim();
+      const params = new URLSearchParams({
+        q: googleQuery,
+        hl: "ko",
+        curr: "KRW",
+      });
+      if (checkIn) params.set("checkin", checkIn);
+      if (checkOut) params.set("checkout", checkOut);
+      params.set("adults", String(safeAdults));
+      params.set("rooms", String(safeRooms));
+      return `https://www.google.com/travel/hotels?${params.toString()}`;
     }
     if (provider === "agoda") {
-      return `https://www.agoda.com/ko-kr/search?textToSearch=${qCity}&checkIn=${checkIn}&checkOut=${checkOut}&adults=${safeAdults}&rooms=${safeRooms}`;
+      const params = new URLSearchParams({
+        textToSearch: cleanCity,
+        checkIn: checkIn || "",
+        checkOut: checkOut || "",
+        los: String(los),
+        rooms: String(safeRooms),
+        adults: String(safeAdults),
+        children: "0",
+        currencyCode: "KRW",
+      });
+      return `https://www.agoda.com/ko-kr/search?${params.toString()}`;
     }
     if (provider === "booking") {
-      return `https://www.booking.com/searchresults.ko.html?ss=${qCity}&checkin=${checkIn}&checkout=${checkOut}&group_adults=${safeAdults}&no_rooms=${safeRooms}`;
+      const params = new URLSearchParams({
+        ss: cleanCity,
+        checkin: checkIn || "",
+        checkout: checkOut || "",
+        group_adults: String(safeAdults),
+        no_rooms: String(safeRooms),
+        group_children: "0",
+        selected_currency: "KRW",
+      });
+      return `https://www.booking.com/searchresults.ko.html?${params.toString()}`;
     }
     if (provider === "naver_hotel") {
-      return "https://hotels.naver.com/";
+      return `https://hotels.naver.com/hotels?q=${qCity}`;
     }
     if (provider === "yeogi") {
       return `https://www.yeogi.com/domestic-accommodations?keyword=${qCity}`;
@@ -3746,9 +3812,26 @@
     const data =
       state.hotels?.recommendationsByKey?.[cacheKey] ||
       state.hotels?.recommendationsByKey?.[slot.key];
+    const titleScope = effectiveTarget?.label || slot.label;
+
     if (!data || !Array.isArray(data.recommendations) || data.recommendations.length === 0) {
-      el.hotelResultsWrap.hidden = true;
+      el.hotelResultsWrap.hidden = false;
+      el.hotelResultsWrap.classList.remove("is-collapsed");
+      el.hotelResultsTitle.textContent = `${titleScope} AI 체급별 가성비 숙소 추천 TOP 5`;
+      el.hotelResultsSummary.textContent = "아직 AI 맞춤 숙소 추천을 조회하지 않았습니다.";
+      el.hotelResultsMeta.hidden = true;
+      el.hotelResultsMeta.textContent = "";
+      if (el.hotelUsedModelBadge) {
+        el.hotelUsedModelBadge.hidden = true;
+        el.hotelUsedModelBadge.textContent = "";
+      }
+      el.hotelResultsToggleBtn.hidden = true;
+      el.hotelRecommendList.hidden = true;
       el.hotelRecommendList.innerHTML = "";
+      if (el.hotelRecommendEmpty) {
+        el.hotelRecommendEmpty.textContent = `위 '✨ ${titleScope} AI 맞춤 숙소 추천받기' 버튼을 누르면 컨셉·주차 조건·동선에 맞는 가성비 숙소 TOP 5가 이곳에 표시됩니다.`;
+        el.hotelRecommendEmpty.hidden = false;
+      }
       return;
     }
 
@@ -3756,10 +3839,24 @@
     const rooms = Math.max(1, Math.min(4, Number(data.rooms || getRoomsForNightKey(slot.key)) || 1));
     const nightsCount = Math.max(1, Number(data.nightsCount || effectiveTarget?.nightsCount || 1) || 1);
     const list = data.recommendations;
-    const titleScope = effectiveTarget?.label || slot.label;
     el.hotelResultsTitle.textContent = `${titleScope} AI 체급별 가성비 숙소 추천 TOP ${list.length}`;
     el.hotelResultsSummary.textContent = data.summary || "컨셉·체급 내 가성비·주차·동선을 종합 분석한 결과입니다.";
     el.hotelResultsMeta.textContent = `성인 ${adults}명 · ${rooms}객실${nightsCount >= 2 ? ` · ${nightsCount}연박` : ""} · ${data.totalFound || list.length}개 중 TOP ${list.length}`;
+    el.hotelResultsMeta.hidden = false;
+    el.hotelResultsToggleBtn.hidden = false;
+    if (el.hotelRecommendEmpty) {
+      el.hotelRecommendEmpty.hidden = true;
+    }
+    if (el.hotelUsedModelBadge) {
+      const modelLabel = formatUsedModelLabel(data);
+      if (modelLabel) {
+        el.hotelUsedModelBadge.textContent = `AI 모델: ${modelLabel}`;
+        el.hotelUsedModelBadge.hidden = false;
+      } else {
+        el.hotelUsedModelBadge.textContent = "";
+        el.hotelUsedModelBadge.hidden = true;
+      }
+    }
     el.hotelRecommendList.innerHTML = "";
 
     list.forEach((rec) => {
@@ -3924,7 +4021,7 @@
     const resolvedCollapsed =
       hotelCollapsedByKey[cacheKey] !== undefined
         ? Boolean(hotelCollapsedByKey[cacheKey])
-        : Boolean(state.hotels?.confirmedByKey?.[slot.key]?.name);
+        : false;
     setHotelResultsCollapsed(cacheKey, resolvedCollapsed);
     el.hotelResultsWrap.hidden = false;
   }
@@ -6304,24 +6401,33 @@
     const nextDaySchedules = Array.isArray(state.schedulesByDay[nextDayKey]) ? state.schedulesByDay[nextDayKey] : [];
 
     el.aiRecommendHotelsBtn.disabled = true;
+    el.analyzeHotelScreenshotsBtn.disabled = true;
     el.aiRecommendHotelsBtnText.textContent = `${effectiveTarget.label} 실시간 숙소 조회 및 AI 분석 중...`;
     el.hotelRecommendLoading.hidden = false;
     el.hotelResultsWrap.hidden = true;
 
     try {
+      const rooms = getRoomsForNightKey(activeSlot.key);
+      const parkingPref = state.hotels.parkingPref || "any";
       const response = await fetch("/api/recommend-hotels", {
         method: "POST",
         headers: buildApiAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           city,
+          area: city,
+          checkIn: effectiveTarget.checkInDate,
+          checkOut: effectiveTarget.checkOutDate,
           checkInDate: effectiveTarget.checkInDate,
           checkOutDate: effectiveTarget.checkOutDate,
+          nightsCount: effectiveTarget.nightsCount,
           nightLabel: effectiveTarget.label,
           isConsecutiveStay: effectiveTarget.isConsecutiveGroup,
           adults: getCurrentAdults(),
-          rooms: getRoomsForNightKey(activeSlot.key),
+          rooms,
+          roomCount: rooms,
           concept: (state.hotels.conceptsByKey[activeSlot.key] || "").trim(),
-          parkingPref: state.hotels.parkingPref || "any",
+          parking: parkingPref,
+          parkingPref,
           daySchedules,
           nextDaySchedules,
         }),
@@ -6329,7 +6435,12 @@
 
       const data = await response.json();
       if (!response.ok || !data.ok) {
-        throw new Error(data.error || "AI 맞춤 숙소 추천에 실패했습니다.");
+        throw new Error(data.error || "AI 맞춤 숙소 추천에 실패했습니다. 잠시 후 다시 시도해 주세요.");
+      }
+      if (!Array.isArray(data.recommendations) || data.recommendations.length === 0) {
+        throw new Error(
+          `선택한 조건("${city}")에 맞는 추천 숙소가 0건입니다. 숙박 지역명·컨셉·주차 조건을 완화해 다시 시도해 주세요.`
+        );
       }
 
       if (!state.hotels.recommendationsByKey || typeof state.hotels.recommendationsByKey !== "object") {
@@ -6344,10 +6455,12 @@
       const msg =
         err && err.message === "Failed to fetch"
           ? "로컬 백엔드 서버(http://localhost:3000)에 연결할 수 없습니다. '실행하기.bat'으로 서버를 실행해 주세요."
-          : err.message || "숙소 추천 중 오류가 발생했습니다.";
+          : err.message || "숙소 추천 중 오류가 발생했습니다. 조건을 확인한 뒤 다시 시도해 주세요.";
       showHint(el.hotelErrorHint, msg);
+      renderHotelRecommendationsForSlot(activeSlot, effectiveTarget);
     } finally {
       el.aiRecommendHotelsBtn.disabled = false;
+      el.analyzeHotelScreenshotsBtn.disabled = hotelUploadedScreenshots.length === 0;
       el.aiRecommendHotelsBtnText.textContent = `${effectiveTarget.label} AI 맞춤 숙소 추천받기`;
       el.hotelRecommendLoading.hidden = true;
     }
@@ -6691,6 +6804,10 @@
         });
       });
       state.schedulesByDay = nextSchedules;
+      if (!state.aiItinerary || typeof state.aiItinerary !== "object") {
+        state.aiItinerary = defaultAiItineraryState();
+      }
+      state.aiItinerary.usedModel = formatUsedModelLabel(data);
       if (!reverifyLodging) {
         state.activeDay = 1;
       }
@@ -7262,26 +7379,41 @@
     el.hotelResultsWrap.hidden = true;
 
     try {
+      const rooms = getRoomsForNightKey(activeSlot.key);
+      const parkingPref = state.hotels.parkingPref || "any";
+      const cityVal = (effectiveTarget.area || getLocationForNightKey(activeSlot.key)).trim();
       const response = await fetch("/api/analyze-hotel-screenshots", {
         method: "POST",
         headers: buildApiAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           images: hotelUploadedScreenshots.map((s) => ({ mimeType: s.mimeType, data: s.base64 })),
           travelMode: currentMode,
-          city: (effectiveTarget.area || getLocationForNightKey(activeSlot.key)).trim(),
+          city: cityVal,
+          area: cityVal,
+          checkIn: effectiveTarget.checkInDate,
+          checkOut: effectiveTarget.checkOutDate,
           checkInDate: effectiveTarget.checkInDate,
           checkOutDate: effectiveTarget.checkOutDate,
+          nightsCount: effectiveTarget.nightsCount,
           nightLabel: effectiveTarget.label,
+          isConsecutiveStay: effectiveTarget.isConsecutiveGroup,
           adults: getCurrentAdults(),
-          rooms: getRoomsForNightKey(activeSlot.key),
+          rooms,
+          roomCount: rooms,
           concept: (state.hotels.conceptsByKey[activeSlot.key] || "").trim(),
-          parkingPref: state.hotels.parkingPref || "any",
+          parking: parkingPref,
+          parkingPref,
           daySchedules,
           nextDaySchedules,
         }),
       });
       const data = await response.json();
-      if (!response.ok || !data.ok) throw new Error(data.error || "숙소 스크린샷 분석에 실패했습니다.");
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || "숙소 스크린샷 분석에 실패했습니다.");
+      }
+      if (!Array.isArray(data.recommendations) || data.recommendations.length === 0) {
+        throw new Error("스크린샷에서 숙소 추천 결과를 추출하지 못했습니다. 선명한 캡처로 다시 시도해 주세요.");
+      }
 
       if (!state.hotels.recommendationsByKey || typeof state.hotels.recommendationsByKey !== "object") {
         state.hotels.recommendationsByKey = {};
@@ -7293,6 +7425,7 @@
       renderHotelRecommendationsForSlot(activeSlot, effectiveTarget);
     } catch (err) {
       showHint(el.hotelErrorHint, err.message || "숙소 스크린샷 분석 중 오류가 발생했습니다.");
+      renderHotelRecommendationsForSlot(activeSlot, effectiveTarget);
     } finally {
       el.aiRecommendHotelsBtn.disabled = false;
       el.analyzeHotelScreenshotsBtn.disabled = hotelUploadedScreenshots.length === 0;
