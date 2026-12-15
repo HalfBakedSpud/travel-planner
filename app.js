@@ -1343,6 +1343,21 @@
       })(),
       rentalCar: (() => {
         const rawR = parsed.rentalCar && typeof parsed.rentalCar === "object" ? parsed.rentalCar : {};
+        const sanitizeModel = (val) => String(val || "").replace(/^예\s*:\s*/i, "").trim();
+        const recs = Array.isArray(rawR.recommendations)
+          ? rawR.recommendations.map((rec) =>
+              rec && typeof rec === "object"
+                ? { ...rec, carModelExample: sanitizeModel(rec.carModelExample) }
+                : rec
+            )
+          : [];
+        const conf =
+          rawR.confirmed && typeof rawR.confirmed === "object"
+            ? {
+                ...rawR.confirmed,
+                carModelExample: sanitizeModel(rawR.confirmed.carModelExample) || "렌트카",
+              }
+            : null;
         return {
           expanded: Boolean(rawR.expanded),
           pickupPoint: typeof rawR.pickupPoint === "string" ? rawR.pickupPoint : "",
@@ -1353,8 +1368,8 @@
           rentalDays: Number(rawR.rentalDays) || 1,
           platformLinks: Array.isArray(rawR.platformLinks) ? rawR.platformLinks : [],
           linksDirty: Boolean(rawR.linksDirty),
-          recommendations: Array.isArray(rawR.recommendations) ? rawR.recommendations : [],
-          confirmed: rawR.confirmed && typeof rawR.confirmed === "object" ? rawR.confirmed : null,
+          recommendations: recs,
+          confirmed: conf,
         };
       })(),
       schedulesByDay: parsed.schedulesByDay && typeof parsed.schedulesByDay === "object" ? parsed.schedulesByDay : {},
@@ -1756,6 +1771,45 @@
   const SUB_REGION_PLACE_PATTERN =
     /오타루|조잔케이|비에이|후라노|노보리베쓰|노보리베츠|도야|아사히카와|하코다테|신치토세|치토세|기타히로시마|미나미구|마코마나이|모이와|샤코탄|요이치|미쓰이\s*아울렛|시로이\s*코이비토|교토|고베|나라|우지|아라시야마|유후인|벳푸|다자이후|구마모토|하코네|가마쿠라|에노시마|가와구치코|닛코|요코하마|디즈니|속초|양양|고성|삼척|동해|평창|주문진|경포|안목|서귀포|애월|성산|중문|우도|공항|터미널/;
 
+  const SUB_REGION_CITY_TOKENS = [
+    "오타루", "조잔케이", "비에이", "후라노", "노보리베쓰", "노보리베츠", "도야", "아사히카와", "하코다테",
+    "신치토세", "치토세", "기타히로시마", "샤코탄", "요이치",
+    "교토", "고베", "나라", "우지", "아라시야마", "유후인", "벳푸", "다자이후", "구마모토",
+    "하코네", "가마쿠라", "에노시마", "가와구치코", "닛코", "요코하마",
+    "속초", "양양", "고성", "삼척", "동해", "평창", "주문진", "서귀포", "애월", "성산", "중문", "우도",
+  ];
+
+  const KNOWN_OUTSIDE_LANDMARK_MAP = [
+    { pattern: /타키나미|르타오|산카쿠|기타이치|오르골당|텐구야마|오타루\s*운하/i, city: "오타루" },
+    { pattern: /청의\s*호수|흰수염\s*폭포|시키사이노오카|패치워크/i, city: "비에이" },
+    { pattern: /팜\s*토미타|닝글\s*테라스/i, city: "후라노" },
+    { pattern: /지옥계곡|오유누마|다테\s*시대촌/i, city: "노보리베쓰" },
+    { pattern: /고료카쿠|하코다테산/i, city: "하코다테" },
+    { pattern: /아사히야마\s*동물원/i, city: "아사히카와" },
+  ];
+
+  function calcHaversineKm(lat1, lng1, lat2, lng2) {
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function extractSubRegionToken(text) {
+    const str = String(text || "").trim();
+    if (!str) return "";
+    for (const token of SUB_REGION_CITY_TOKENS) {
+      if (str.includes(token)) return token === "신치토세" ? "치토세" : token;
+    }
+    for (const rule of KNOWN_OUTSIDE_LANDMARK_MAP) {
+      if (rule.pattern.test(str)) return rule.city;
+    }
+    return "";
+  }
+
   function buildMapSearchQuery(placeName, fallbackCity = "") {
     const cleanPlace = String(placeName || "").trim();
     const cleanCity = String(fallbackCity || "").trim();
@@ -1764,22 +1818,100 @@
     if (SUB_REGION_PLACE_PATTERN.test(cleanPlace)) {
       return cleanPlace;
     }
+    const knownSub = extractSubRegionToken(cleanPlace);
+    if (knownSub && knownSub !== cleanCity) {
+      return cleanPlace.includes(knownSub) ? cleanPlace : `${knownSub} ${cleanPlace}`;
+    }
     return `${cleanCity} ${cleanPlace}`;
   }
 
-  function resolveScheduleMapQuery(item) {
+  function resolveScheduleMapQuery(item, optionalDayItems = null) {
     const rawPlace = String(item?.mapPlace || item?.place || "").trim();
     const cleanPlace = rawPlace
       .replace(/\s*(?:체크인\s*및\s*휴식|숙소\s*복귀\s*및\s*휴식|복귀\s*및\s*휴식|체크아웃\s*및\s*짐\s*이동|체크인|체크아웃|복귀|출발)\s*$/g, "")
       .trim();
-    const fallbackCity = (
+    const targetName = cleanPlace || rawPlace;
+    const tripDestCity = (
       item?.city ||
       state.aiItinerary?.city ||
       getDefaultBaseCity() ||
       state.hotels?.city ||
       ""
     ).trim();
-    return buildMapSearchQuery(cleanPlace || rawPlace, fallbackCity);
+
+    // 1) 아이템 자체 areaCity(백엔드 지정)가 여행 대표 도시와 다른 외곽·인근 도시인 경우
+    const explicitAreaCity = String(item?.areaCity || "").trim();
+    if (explicitAreaCity && explicitAreaCity !== tripDestCity) {
+      return targetName.includes(explicitAreaCity)
+        ? targetName
+        : `${explicitAreaCity} ${targetName}`;
+    }
+
+    // 2) 장소명이나 메모에 외곽 도시·유명 시외 매장명(오타루·타키나미·르타오 등)이 포함된 경우
+    const placeToken = extractSubRegionToken(targetName);
+    if (placeToken && placeToken !== tripDestCity) {
+      return targetName.includes(placeToken) ? targetName : `${placeToken} ${targetName}`;
+    }
+    if (SUB_REGION_PLACE_PATTERN.test(targetName)) {
+      return targetName;
+    }
+    const memoToken = extractSubRegionToken(`${item?.memo || ""} ${item?.transitFromPrev || ""}`);
+    if (memoToken && memoToken !== tripDestCity) {
+      return targetName.includes(memoToken) ? targetName : `${memoToken} ${targetName}`;
+    }
+
+    // 3) 같은 Day의 다른 일정 또는 위도·경도 거리로 외곽 도시 체류 여부 판별 (> 18km 떨어져 있으면 대표 도시 접두 금지)
+    const dayItems = Array.isArray(optionalDayItems)
+      ? optionalDayItems
+      : Object.values(state.schedulesByDay || {}).find(
+          (arr) => Array.isArray(arr) && arr.some((x) => x === item || (item?.id && x?.id === item.id))
+        ) || [];
+
+    const itemLat = Number(item?.lat);
+    const itemLng = Number(item?.lng);
+    const hasCoords = Number.isFinite(itemLat) && Number.isFinite(itemLng) && itemLat !== 0 && itemLng !== 0;
+
+    if (hasCoords) {
+      // 같은 날 주변(10km 이내) 항목 중 명확한 외곽 도시명이 있으면 우선 사용
+      const nearbySub = dayItems.find((other) => {
+        if (!other || other === item) return false;
+        const oLat = Number(other.lat);
+        const oLng = Number(other.lng);
+        if (!Number.isFinite(oLat) || !Number.isFinite(oLng) || oLat === 0 || oLng === 0) return false;
+        const tok = extractSubRegionToken(`${other.areaCity || ""} ${other.place || ""}`);
+        return Boolean(tok && tok !== tripDestCity && calcHaversineKm(itemLat, itemLng, oLat, oLng) <= 10);
+      });
+      if (nearbySub) {
+        const subTok = extractSubRegionToken(`${nearbySub.areaCity || ""} ${nearbySub.place || ""}`);
+        if (subTok && subTok !== tripDestCity) {
+          return targetName.includes(subTok) ? targetName : `${subTok} ${targetName}`;
+        }
+      }
+
+      // Day 1 대표 도시 중심점(또는 날씨 좌표)에서 18km 이상 떨어져 있으면 대표 도시명(예: '삿포로 ')을 붙이지 않음
+      const weatherLat = Number(state.weather?.coords?.lat);
+      const weatherLng = Number(state.weather?.coords?.lng);
+      const day1Items = Array.isArray(state.schedulesByDay?.["1"]) ? state.schedulesByDay["1"] : [];
+      const day1Anchor = day1Items.find((d) => {
+        const lat = Number(d?.lat);
+        const lng = Number(d?.lng);
+        const tok = extractSubRegionToken(`${d?.areaCity || ""} ${d?.place || ""}`);
+        return Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0 && (!tok || tok === tripDestCity);
+      });
+      const anchorLat = Number.isFinite(weatherLat) && weatherLat !== 0 ? weatherLat : Number(day1Anchor?.lat);
+      const anchorLng = Number.isFinite(weatherLng) && weatherLng !== 0 ? weatherLng : Number(day1Anchor?.lng);
+      if (
+        Number.isFinite(anchorLat) &&
+        Number.isFinite(anchorLng) &&
+        anchorLat !== 0 &&
+        anchorLng !== 0 &&
+        calcHaversineKm(itemLat, itemLng, anchorLat, anchorLng) > 18
+      ) {
+        return targetName;
+      }
+    }
+
+    return buildMapSearchQuery(targetName, tripDestCity);
   }
 
   function formatUsedModelLabel(dataOrStr) {
@@ -3577,57 +3709,104 @@
     const targetNights = Array.from(targetNightSet).sort((a, b) => a - b);
     if (targetNights.length === 0) return 0;
 
+    const knownHotelNames = new Set(
+      Object.values(state.hotels?.confirmedByKey || {})
+        .map((h) => String(h?.name || "").trim())
+        .filter(Boolean)
+    );
+
     const isPlaceholderPlace = (placeText) => {
       const text = String(placeText || "").trim();
       return /^\[추천\s*거점\]/.test(text) || /인근\s*숙소/.test(text);
     };
 
-    const replacePlaceholderPlace = (placeText) => {
-      const raw = String(placeText || "").trim();
-      const suffixMatch = raw.match(/(?:인근\s*숙소|추천\s*숙소)\s*(.+)$/);
-      const trailingAction = suffixMatch ? String(suffixMatch[1] || "").trim() : "";
-      let replaced = raw
-        .replace(/^\[추천\s*거점\]\s*.*?(?:인근\s*숙소|추천\s*숙소).*$/, trimmedName)
-        .replace(/^\[추천\s*거점\]\s*.*$/, trimmedName)
-        .trim();
-      if (replaced === raw && areaHint) {
-        const escaped = String(areaHint).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        replaced = raw.replace(new RegExp(`${escaped}\\s*(?:인근\\s*숙소|숙소).*$`), trimmedName).trim();
-      }
-      if (replaced === raw && /인근\s*숙소/.test(raw)) {
-        replaced = trimmedName;
-      }
-      return { place: replaced || trimmedName, trailingAction };
+    const isLodgingItem = (item) => {
+      if (!item || typeof item !== "object") return false;
+      if (item.lodgingRole === "stay" || item.lodgingRole === "checkout") return true;
+      const placeStr = String(item.place || "").trim();
+      const mapPlaceStr = String(item.mapPlace || "").trim();
+      const memoStr = String(item.memo || "").trim();
+      if (isPlaceholderPlace(placeStr)) return true;
+      if (knownHotelNames.has(placeStr) || knownHotelNames.has(mapPlaceStr)) return true;
+      return /(?:체크인|체크아웃|숙소\s*복귀|숙소\s*출발|짐\s*보관|짐\s*이동|연박\s*숙소)/.test(
+        `${placeStr} ${memoStr}`
+      );
     };
 
-    const matchesItemAreaOrRole = (item, idx, role, nightNum) => {
-      if (!isPlaceholderPlace(item.place)) return false;
-      if (role === "stay_day" && nightNum === 1) return true;
+    const extractLodgingRole = (item, idx, dayNum) => {
+      if (item.lodgingRole === "stay" || item.lodgingRole === "checkout") {
+        return item.lodgingRole;
+      }
+      if (dayNum === 1) return "stay";
       const combinedText = `${item.place || ""} ${item.memo || ""}`;
       const timeHour = Number((String(item.time || "").match(/^(\d{1,2}):/) || [])[1]);
       const isMorningTime = Number.isFinite(timeHour) && timeHour < 13;
       const isExplicitStayAction = /체크인|복귀|석식|짐\s*보관/.test(combinedText);
-      const isExplicitCheckoutAction = /체크아웃|출발/.test(item.place) || (/체크아웃/.test(combinedText) && !/체크인\s*전/.test(combinedText));
-      const isMorningCheckout =
-        isExplicitCheckoutAction ||
-        (!isExplicitStayAction && (idx === 0 || isMorningTime));
-      if (role === "stay_day") {
-        return !isMorningCheckout || isExplicitStayAction;
+      const isExplicitCheckoutAction =
+        /체크아웃|출발|짐\s*이동/.test(item.place) ||
+        (/체크아웃/.test(combinedText) && !/체크인\s*전/.test(combinedText));
+      if (isExplicitCheckoutAction) return "checkout";
+      if (isExplicitStayAction) return "stay";
+      return idx === 0 || isMorningTime ? "checkout" : "stay";
+    };
+
+    const replaceLodgingPlace = (item) => {
+      const raw = String(item.place || "").trim();
+      let replaced = raw
+        .replace(/^\[추천\s*거점\]\s*.*?(?:인근\s*숙소|추천\s*숙소)\s*/, `${trimmedName} `)
+        .replace(/^\[추천\s*거점\]\s*.*$/, trimmedName)
+        .trim();
+      const suffixMatch = raw.match(/(?:인근\s*숙소|추천\s*숙소)\s*(.+)$/);
+      let trailingAction = suffixMatch ? String(suffixMatch[1] || "").trim() : "";
+
+      if (replaced === raw) {
+        for (const knownName of knownHotelNames) {
+          if (knownName && raw.includes(knownName)) {
+            replaced = raw.replace(knownName, trimmedName);
+            break;
+          }
+        }
       }
-      return isMorningCheckout;
+      if (replaced === raw && areaHint) {
+        const escaped = String(areaHint).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        replaced = raw.replace(new RegExp(`${escaped}\\s*(?:인근\\s*숙소|숙소)`), trimmedName).trim();
+      }
+      if (replaced === raw && /인근\s*숙소/.test(raw)) {
+        replaced = trimmedName;
+      }
+      if (!trailingAction) {
+        const actionMatch = raw.match(
+          /(체크인(?:\s*및\s*(?:휴식|짐\s*보관))?|숙소\s*복귀(?:\s*및\s*휴식)?|복귀(?:\s*및\s*휴식)?|체크아웃(?:\s*및\s*(?:짐\s*이동|출발))?|출발)$/
+        );
+        if (actionMatch) trailingAction = actionMatch[1].trim();
+      }
+      if (replaced === raw && !isPlaceholderPlace(raw)) {
+        replaced = trailingAction ? `${trimmedName} ${trailingAction}` : trimmedName;
+      }
+      return { place: (replaced || trimmedName).trim(), trailingAction };
     };
 
     let updatedCount = 0;
-    const applyUpdate = (item) => {
-      const { place: nextPlace, trailingAction } = replacePlaceholderPlace(item.place);
-      if (nextPlace !== item.place || item.mapPlace !== trimmedName) {
+    const applyUpdate = (item, nightNum, role) => {
+      const prevMapPlace = String(item.mapPlace || "").trim();
+      const { place: nextPlace, trailingAction } = replaceLodgingPlace(item);
+      const changed =
+        nextPlace !== item.place ||
+        prevMapPlace !== trimmedName ||
+        item.lodgingNightKey !== String(nightNum) ||
+        item.lodgingRole !== role;
+      item.lodgingNightKey = String(nightNum);
+      item.lodgingRole = role;
+      if (changed) {
         item.place = nextPlace;
         item.mapPlace = trimmedName;
-        // 거점 중심 좌표를 지워 지도·구글지도 링크가 실제 확정 숙소명으로 갱신되게 처리
-        item.lat = null;
-        item.lng = null;
+        if (prevMapPlace !== trimmedName) {
+          // 숙소명이 바뀐 경우에만 좌표를 초기화해 새 숙소 좌표로 다시 배치
+          item.lat = null;
+          item.lng = null;
+        }
         const oldMemo = String(item.memo || "").trim();
-        if (!oldMemo || /추천\s*거점|선정·확정\s*예정|선택·확정\s*예정/.test(oldMemo)) {
+        if (!oldMemo || /추천\s*거점|선정·확정\s*예정|선택·확정\s*예정|확정\s*숙소\s*반영/.test(oldMemo)) {
           item.memo = trailingAction ? `${trailingAction} · 확정 숙소 (${trimmedName})` : `확정 숙소 반영 (${trimmedName})`;
         } else if (trailingAction && !oldMemo.includes(trailingAction)) {
           item.memo = `${trailingAction} · ${oldMemo}`;
@@ -3636,22 +3815,33 @@
       }
     };
 
-    const isAllMode = rawKeys.includes("all");
+    // N박 차 숙소는 반드시 Day N의 숙박(체크인·복귀)과 Day N+1의 오전 체크아웃만 1:1 매핑
     targetNights.forEach((nightNum) => {
       const stayItems = state.schedulesByDay?.[String(nightNum)];
       if (Array.isArray(stayItems)) {
         stayItems.forEach((item, idx) => {
-          if (isAllMode || matchesItemAreaOrRole(item, idx, "stay_day", nightNum)) {
-            if (isPlaceholderPlace(item.place)) applyUpdate(item);
+          if (!isLodgingItem(item)) return;
+          if (item.lodgingNightKey && item.lodgingNightKey !== String(nightNum) && item.lodgingRole === "checkout") {
+            return;
+          }
+          const role = extractLodgingRole(item, idx, nightNum);
+          if (role === "stay") {
+            applyUpdate(item, nightNum, "stay");
           }
         });
       }
 
-      const nextDayItems = state.schedulesByDay?.[String(nightNum + 1)];
+      const nextDayNum = nightNum + 1;
+      const nextDayItems = state.schedulesByDay?.[String(nextDayNum)];
       if (Array.isArray(nextDayItems)) {
         nextDayItems.forEach((item, idx) => {
-          if (isAllMode || matchesItemAreaOrRole(item, idx, "next_morning", nightNum)) {
-            if (isPlaceholderPlace(item.place)) applyUpdate(item);
+          if (!isLodgingItem(item)) return;
+          if (item.lodgingNightKey && item.lodgingNightKey !== String(nightNum) && item.lodgingRole === "stay") {
+            return;
+          }
+          const role = extractLodgingRole(item, idx, nextDayNum);
+          if (role === "checkout") {
+            applyUpdate(item, nightNum, "checkout");
           }
         });
       }
@@ -3670,7 +3860,8 @@
       const cleanedMid = [];
       let sawEveningReturn = false;
       midItems.forEach((it) => {
-        const isThisHotel = String(it.place || "").trim() === curName || String(it.mapPlace || "").trim() === curName;
+        const isThisHotel =
+          String(it.place || "").includes(curName) || String(it.mapPlace || "").trim() === curName;
         if (!isThisHotel) {
           cleanedMid.push(it);
           return;
@@ -3679,7 +3870,6 @@
         const hour = Number((String(it.time || "").match(/^(\d{1,2}):/) || [])[1]);
         const isAfternoonReCheckIn = Number.isFinite(hour) && hour >= 13 && hour <= 18 && /체크인/.test(memoText);
         if (isAfternoonReCheckIn) {
-          // 연박 중간일 오후 재체크인 항목 제거
           return;
         }
         if (/체크아웃|코인로커|짐\s*이동/.test(memoText) && Number.isFinite(hour) && hour < 13) {
@@ -3696,6 +3886,24 @@
     }
 
     return updatedCount;
+  }
+
+  function syncAllConfirmedHotelsToSchedules() {
+    const totalNights = Math.max(0, getTotalDays() - 1);
+    if (totalNights < 1) return 0;
+    let totalUpdated = 0;
+    const allHotel = state.hotels?.confirmedByKey?.all;
+    if (allHotel && allHotel.name) {
+      return syncConfirmedHotelToSchedules("all", allHotel.name, getLocationForNightKey("all"));
+    }
+    for (let n = 1; n <= totalNights; n += 1) {
+      const k = String(n);
+      const conf = state.hotels?.confirmedByKey?.[k];
+      if (conf && conf.name) {
+        totalUpdated += syncConfirmedHotelToSchedules(k, conf.name, getLocationForNightKey(k));
+      }
+    }
+    return totalUpdated;
   }
 
   function distributeStayTotalAcrossNights(totalPrice, count) {
@@ -4366,7 +4574,7 @@
       const badgeLabel = isGroupedConf
         ? (confirmed.stayGroupLabel || `${confirmed.stayNightsCount}연박`)
         : activeSlot.label;
-      el.confirmedHotelNightBadge.textContent = confRooms >= 2 ? `${badgeLabel} · ${confRooms}객실` : badgeLabel;
+      el.confirmedHotelNightBadge.textContent = `${badgeLabel} · ${confRooms}객실`;
       el.confirmedHotelNameText.textContent = confirmed.name;
       applyParkingBadgeStyle(el.confirmedHotelParkingBadge, confirmed.parkingLabel);
       el.confirmedHotelDatesText.textContent =
@@ -6800,10 +7008,12 @@
             restaurantOptions: restOpts,
             selectedRestaurantRank: restOpts.length > 0 ? (restOpts[0].rank || 1) : null,
             city: destination,
+            areaCity: String(item.areaCity || "").trim(),
           };
         });
       });
       state.schedulesByDay = nextSchedules;
+      syncAllConfirmedHotelsToSchedules();
       if (!state.aiItinerary || typeof state.aiItinerary !== "object") {
         state.aiItinerary = defaultAiItineraryState();
       }
@@ -8941,6 +9151,10 @@
     });
   }
 
+  function sanitizeRentalModelName(rawName) {
+    return String(rawName || "").replace(/^예\s*:\s*/i, "").trim();
+  }
+
   function renderRentalCarPanel() {
     const isDomestic = currentMode === "domestic";
     const dom = state.domesticTransport || defaultDomesticTransportState();
@@ -8969,7 +9183,7 @@
           const price = Number(rental.confirmed.estimatedTotalKRW) || 0;
           const fuel = Number(rental.confirmed.estimatedFuelKRW) || 0;
           const fuelPart = fuel > 0 ? ` + 유류비 약 ${formatCurrency(fuel)}` : "";
-          el.rentalCollapsedSummary.textContent = `${rental.confirmed.carModelExample || "렌트카"} · ${rental.confirmed.rentalDays || 1}일 (${formatCurrency(price)}${fuelPart})`;
+          el.rentalCollapsedSummary.textContent = `${sanitizeRentalModelName(rental.confirmed.carModelExample) || "렌트카"} · ${rental.confirmed.rentalDays || 1}일 (${formatCurrency(price)}${fuelPart})`;
         } else {
           el.rentalCollapsedSummary.textContent = "렌트카 미선택 · 펼치기 ▼를 눌러 추천받으세요";
         }
@@ -9001,7 +9215,7 @@
     if (rental.confirmed) {
       el.confirmedRentalBox.hidden = false;
       el.confirmedRentalTierBadge.textContent = rental.confirmed.tierLabel || "렌트카 확정";
-      el.confirmedRentalModelText.textContent = rental.confirmed.carModelExample || "렌트카";
+      el.confirmedRentalModelText.textContent = sanitizeRentalModelName(rental.confirmed.carModelExample) || "렌트카";
       el.confirmedRentalDaysText.textContent = `${rental.confirmed.rentalDays || 1}일 완전자차 기준 · 픽업: ${rental.confirmed.pickupPoint || suggestedPickup || "미정"}`;
       el.confirmedRentalTipsText.textContent = rental.confirmed.drivingTips || "";
       const price = Number(rental.confirmed.estimatedTotalKRW) || 0;
@@ -9057,7 +9271,7 @@
         tier.textContent = rec.tierLabel;
         const model = document.createElement("strong");
         model.className = "rental-rec-model";
-        model.textContent = rec.carModelExample;
+        model.textContent = sanitizeRentalModelName(rec.carModelExample) || "렌트카";
         const cap = document.createElement("span");
         cap.className = "rental-rec-cap";
         cap.textContent = rec.capacityInfo;
@@ -9142,7 +9356,8 @@
       return;
     }
 
-    const title = `[렌트카 유류비] ${confirmed.carModelExample || "렌트카"} (예상)`;
+    const cleanModelName = sanitizeRentalModelName(confirmed.carModelExample) || "렌트카";
+    const title = `[렌트카 유류비] ${cleanModelName} (예상)`;
     const existingFuel = state.expenses.find((item) => item.source === "rental_fuel");
     if (existingFuel) {
       existingFuel.category = "교통·항공";
@@ -9166,10 +9381,11 @@
     const pickupPoint = (state.rentalCar.pickupPoint || getDefaultRentalPickup() || "").trim();
     const reservationUrl = buildRentalModelSearchUrl(rec);
     const estFuel = Math.max(0, Math.round(Number(rec.estimatedFuelKRW) || 0));
+    const cleanModelName = sanitizeRentalModelName(rec.carModelExample) || "렌트카";
     isEditingRentalFuel = false;
     state.rentalCar.confirmed = {
       tierLabel: rec.tierLabel,
-      carModelExample: rec.carModelExample,
+      carModelExample: cleanModelName,
       capacityInfo: rec.capacityInfo,
       estimatedTotalKRW: Math.round(Number(rec.estimatedTotalKRW) || 0),
       dailyPriceNote: rec.dailyPriceNote || "",
@@ -9184,7 +9400,7 @@
     };
 
     // 1) 경비 기록장 자동 등록/갱신 (대여료 + 유류비)
-    const title = `[렌트카] ${rec.carModelExample} (${rentalDays}일 · 보험포함 예상)`;
+    const title = `[렌트카] ${cleanModelName} (${rentalDays}일 · 보험포함 예상)`;
     const existing = state.expenses.find((item) => item.source === "rental_car");
     if (existing) {
       existing.category = "교통·항공";
@@ -9372,7 +9588,13 @@
       state.rentalCar.rentalDays = data.rentalDays || totalDays;
       state.rentalCar.platformLinks = Array.isArray(data.platformLinks) ? data.platformLinks : [];
       state.rentalCar.linksDirty = false;
-      state.rentalCar.recommendations = Array.isArray(data.recommendations) ? data.recommendations : [];
+      state.rentalCar.recommendations = Array.isArray(data.recommendations)
+        ? data.recommendations.map((rec) =>
+            rec && typeof rec === "object"
+              ? { ...rec, carModelExample: sanitizeRentalModelName(rec.carModelExample) }
+              : rec
+          )
+        : [];
       saveState();
       renderRentalCarPanel();
     } catch (err) {
@@ -9453,17 +9675,23 @@
           const linkText = isSafeRentalHttpUrl(rc.reservationUrl)
             ? ` · <a href="${escapeHtml(rc.reservationUrl)}" target="_blank">예약 사이트 바로가기 ↗</a>`
             : "";
-          return `<p>🔑 렌트카: <strong>${escapeHtml(rc.carModelExample)}</strong> (${rc.rentalDays}일 · 대여 ${formatCurrency(rc.estimatedTotalKRW)}${fuelText})${linkText}</p>`;
+          return `<p>🔑 렌트카: <strong>${escapeHtml(sanitizeRentalModelName(rc.carModelExample) || "렌트카")}</strong> (${rc.rentalDays}일 · 대여 ${formatCurrency(rc.estimatedTotalKRW)}${fuelText})${linkText}</p>`;
         })()
       : "";
 
-    const hotelEntries = Object.entries(state.hotels?.confirmedByKey || {}).filter(([, h]) => h && h.name);
+    const hotelEntries = Object.entries(state.hotels?.confirmedByKey || {})
+      .filter(([, h]) => h && h.name)
+      .sort(([aKey], [bKey]) => {
+        if (aKey === "all") return -1;
+        if (bKey === "all") return 1;
+        return (Number(aKey) || 999) - (Number(bKey) || 999);
+      });
     const hotelsHtml = hotelEntries.length
       ? `<ul>${hotelEntries
           .map(([k, h]) => {
             const label = k === "all" ? "전체 기간" : `${k}박 차`;
             const rooms = Math.max(1, Math.min(4, Number(h.rooms || getRoomsForNightKey(k)) || 1));
-            const roomPart = rooms >= 2 ? ` · ${rooms}객실` : "";
+            const roomPart = ` · ${rooms}객실`;
             const stayPart = Number(h.stayNightsCount) >= 2 && k !== "all" ? ` · ${h.stayNightsCount}연박 균등배분` : "";
             const basisPart = h.roomBasis ? ` (${escapeHtml(h.roomBasis)})` : "";
             const pricePart =

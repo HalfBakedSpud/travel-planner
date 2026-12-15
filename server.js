@@ -1458,7 +1458,7 @@ app.post("/api/generate-itinerary", async (req, res) => {
       : null;
 
     const reverifyInstruction = compactExistingDays
-      ? `\n[확정 숙소 기준 동선·이동시간 재검증 모드 — 최우선]\n- 사용자가 확정 숙소를 등록해 동선 재검증을 요청했습니다. 아래 기존 일정의 핵심 관광지·식당 구성을 최대한 유지하되:\n  1) \`[추천 거점] ... 인근 숙소\` 또는 이전 숙소 항목을 위 [확정된 숙소 현황]의 실제 호텔명으로 교체하세요.\n  2) Google 검색으로 확정 호텔의 실제 주소·위치를 확인해, 앞뒤 일정의 이동 수단·소요 시간(\`transitFromPrev\`), 방문 시각(\`time\`), \`lat\`/\`lng\`를 확정 숙소 실제 위치 기준으로 현실적으로 재계산하세요.\n  3) 연박 확정 구간은 중간 날짜 체크아웃·재체크인이 없도록 정리하세요.\n- 기존 일정 참고:\n${JSON.stringify(compactExistingDays)}\n`
+      ? `\n[확정 숙소 기준 동선·이동시간 재검증 모드 — 최우선]\n- 사용자가 확정 숙소를 등록해 동선 재검증을 요청했습니다. 아래 기존 일정의 핵심 관광지·식당 구성을 최대한 유지하되:\n  1) 각 N박 차 확정 숙소는 **반드시 Day N의 체크인·숙소 복귀와 Day N+1의 오전 체크아웃에만** 정확히 매핑해 배치하세요(다른 박 차 숙소와 교차 배치 절대 금지).\n  2) Google 검색으로 확정 호텔의 실제 주소·위치를 확인해, 앞뒤 일정의 이동 수단·소요 시간(\`transitFromPrev\`), 방문 시각(\`time\`), \`lat\`/\`lng\`를 확정 숙소 실제 위치 기준으로 현실적으로 재계산하세요.\n  3) **도보 거리 엄수**: 실제 거리가 **1.2km(도보 15분) 초과**인 구간(예: 1.5km 이상 떨어진 스스키노 ↔ 삿포로역 JR타워·카니혼케 본점 등)을 \`도보 약 5분\`으로 축소하지 말고, 실제 걸릴 도보 시간(\`🚶 도보 약 20~30분\`)을 정직하게 적거나 \`🚇 지하철/전철\`, \`🚌 버스\`, \`🚕 택시\`, \`🚗 자차\` 이동 시간으로 안내하세요.\n  4) 연박 확정 구간은 중간 날짜 체크아웃·재체크인이 없도록 정리하세요.\n- 기존 일정 참고:\n${JSON.stringify(compactExistingDays)}\n`
       : "";
 
     const prompt = `당신은 실시간 영업 정보와 광역 동선·숙박 위치 최적화에 능숙한 전문 한국어 여행 플래너입니다.
@@ -1490,10 +1490,11 @@ ${verificationSourceRule}
    - 피크타임 대기가 긴 유명 맛집(회전초밥, 징기스칸, 인기 라멘·스프카레 등)을 배치할 때는 식사 시간 외에 **실제 예상 대기 시간(40~90분)**을 뒤 일정의 시작 시각(\`time\`) 간격에 반드시 반영해 일정이 밀리지 않게 하세요.${winterDrivingRule}
 2. [확정 숙소 실제 위치 준수 및 광역 권역 설계]:
    - 사용자가 확정한 숙소명 뒤에 AI가 임의로 \`(삿포로역)\`, \`(스스키노)\` 같은 가짜 지역 괄호 설명을 덧붙이지 말고, Google 검색으로 해당 호텔의 실제 행정구역과 위치를 조회해 실제 도보/차량 이동 수단과 소요 시간을 계산하세요.
-   - **실제 도보 15분(약 1.1km) 이상 거리를 도보 6~8분으로 왜곡하지 말고**, 실제 거리 기준에 맞춰 \`🚇 지하철/전철\`, \`🚌 버스\`, \`🚕 택시\`, \`🚗 자차\` 등 현실적인 이동 수단과 소요 시간을 표기하세요.
+   - **[도보 이동 가능 거리 현실화 — 1.2km / 도보 15분 초과 축소 금지]**: 실제 거리가 **1.2km(도보 15분) 이하**일 때만 \`🚶 도보 약 N분\`을 사용하세요. 실제 거리가 1.5km 이상 떨어진 구간(예: 스스키노 호텔 ↔ 삿포로역 JR타워·카니혼케 본점 등)을 \`도보 약 5~10분\`으로 축소 표기하지 말고, 도보 15분 초과 시에는 실제 도보 소요 시간(\`🚶 도보 약 20~30분\`)을 그대로 적거나 현실적인 교통수단(\`🚇 지하철 약 10분\`, \`🚌 버스 약 12분\`, \`🚗 자차 약 8분\`)으로 안내하세요.
    - 여행지(${dest})의 실제 지리적 거리와 이동 시간을 계산해, 당일 왕복이 비효율적인 권역은 숙소 이동 방식(${lodgingMoveStyle})과 이동수단(${transport})을 고려해 숙소 이동 동선을 적극적으로 설계하세요.${domesticExtraRule}
    - 이미 확정된 숙소가 있는 박은 해당 숙소 위치를 절대 변경하지 말고 고정 거점으로 삼아 앞뒤 동선을 맞추세요.
 3. [일정표 내 체크인·복귀·연박·미확정 거점 처리]:
+   - **각 N박 차 확정 숙소는 반드시 해당 박 차에 대응하는 Day N(체크인·숙소 복귀)과 Day N+1(오전 체크아웃) 항목에만 정확히 배치**하세요. 1박 차 확정 숙소와 4박 차 확정 숙소를 Day 1·Day 4에 교차 혼동해 적지 마세요.
    - **동일한 숙소에서 연속으로 숙박하는 연박 일정(1박 차·2박 차 동일 숙소 등)의 중간 날짜에는 '체크아웃 및 짐 적재'와 '재체크인' 일정을 절대 생성하지 마세요.** 연박 중간 날은 오전 "[숙소명] 출발" 또는 바로 첫 일정으로 시작하고, 밤에 "[숙소명] 복귀 및 휴식"만 표기하세요.
    - 숙소가 실제로 다른 호텔/지역으로 바뀌는 날에만:
      * 오전: "[이전 숙소명] 체크아웃 및 짐 이동" (메모에 ${isCarTransport ? "차량 적재 및 이동·주차 팁" : "역 코인로커 또는 숙소 짐 보관 서비스 활용 팁"} 기재)
@@ -1518,7 +1519,8 @@ ${verificationSourceRule}
      * 모든 일정 항목(items)과 점심·저녁 1~3순위 식당(restaurantOptions)마다 paymentType과 estimatedCashPerPersonKRW를 반드시 포함하세요.
      * paymentType: Google 검색으로 실제 결제 수단을 검증해 "cash_only"(현금만 가능), "cash_preferred"(현금 권장 / 일부 현금 필수), "card_ok"(카드·간편결제 가능) 중 하나를 반환하세요.
      * estimatedCashPerPersonKRW: 현금 결제가 필요하거나 권장되는 성인 1인당 예상 현금 비용(원화 환산 정수). card_ok이면 0, cash_only 또는 cash_preferred이면 예상 식비·입장료·교통비(원)를 입력하세요.
-     * transitFromPrev: 각 일차의 첫 번째 항목은 "" 빈 문자열로 두고, 두 번째 항목부터는 직전 장소로부터의 실제 거리·소요 시간을 반영한 이동 수단과 소요 시간(예: "🚶 도보 약 10분", "🚇 지하철 약 18분", "🚗 자차 약 25분")을 반드시 작성하세요.
+     * transitFromPrev: 각 일차의 첫 번째 항목은 "" 빈 문자열로 두고, 두 번째 항목부터는 직전 장소로부터의 실제 거리·소요 시간을 반영한 이동 수단과 소요 시간(예: 1.2km 이내는 "🚶 도보 약 10분", 1.2km 초과는 실제 "🚶 도보 약 25분" 또는 "🚇 지하철 약 12분" / "🚗 자차 약 15분")을 반드시 작성하세요.
+     * areaCity: 해당 장소 또는 식당이 **실제로 위치한 시·군·인근 도시명**을 정확히 적으세요 (예: 삿포로 시내면 "삿포로", 오타루의 타키나미 식당·르타오 파토스·운하면 "오타루", 조잔케이면 "조잔케이", 신치토세/치토세면 "치토세"). 외곽·인근 도시에 있는 장소에 여행 대표 도시명을 잘못 적지 마세요.
    - [방문지 예상 입장료·유료 시설명 정확히 표기 (필수)]:
      * 식사·단순 이동이 아닌 모든 관광지·박물관·전망대·사찰·신사·체험·테마파크 방문 항목마다 Google 검색으로 실제 성인 입장료를 확인해 estimatedAdmissionPerPersonKRW, admissionNote, admissionFacilityName을 반드시 포함하세요.
      * estimatedAdmissionPerPersonKRW: 성인 1인 기준 예상 입장료(원화 환산 정수, 천 원 단위 반올림). 무료 입장이거나 식사·숙소 체크인/복귀·단순 이동 일정이면 반드시 0을 반환하세요.
@@ -1547,6 +1549,7 @@ ${verificationSourceRule}
         {
           "time": "12:00",
           "place": "단일 실제 상호명",
+          "areaCity": "${isDomestic ? "강릉" : "삿포로"}",
           "memo": "대표 메뉴 및 핵심 팁 1줄",
           "hoursInfo": "11:00~21:00 · 수요일 휴무",
           "visitStatus": "방문 가능",
@@ -1611,6 +1614,7 @@ ${verificationSourceRule}
                   properties: {
                     time: { type: Type.STRING },
                     place: { type: Type.STRING },
+                    areaCity: { type: Type.STRING },
                     memo: { type: Type.STRING },
                     hoursInfo: { type: Type.STRING },
                     visitStatus: { type: Type.STRING },
@@ -3181,6 +3185,7 @@ function normalizeScheduleItem(it, idx, parseCoordFn) {
   return {
     time: rawTime,
     place,
+    areaCity: String(it.areaCity || "").trim(),
     memo: itemMemoText,
     hoursInfo: String(it.hoursInfo || "").trim(),
     visitStatus,
@@ -3665,7 +3670,7 @@ ${originalLines}
 1. **고정 항목 유지**: 확정 숙소 체크인/체크아웃/복귀와 점심·저녁 식당 동선은 가능한 한 그대로 유지하세요. (식사 일정의 restaurantOptions 1~3순위도 필요 시 그대로 유지 또는 실내 접근성 좋은 대안으로 제공)
 2. **야외 일정 → 실내 대체**: 야외 산책·전망대·해변·야외 공원·야외 시장 등 비 맞기 쉬운 일정만 인근의 **실내 박물관·미술관·아쿠아리움·복합쇼핑몰·실내 온천·전망 좋은 로컬 카페** 등으로 대체하세요.
 3. **실시간 영업 검증**: 해당 요일(${weekday}) 정기휴무가 아닌 실제 영업 중인 실내 장소만 고르세요.
-4. **필수 필드**: 각 항목에 time, place, memo(변경 사유 및 실내 팁 포함), hoursInfo, visitStatus, paymentType(cash_only|cash_preferred|card_ok), estimatedCashPerPersonKRW, estimatedAdmissionPerPersonKRW(성인 1인 입장료 원화 정수, 무료·식사는 0), admissionFacilityName(복합 무료 공원+유료 시설일 때 유료 시설명만, 그 외 ""), admissionNote("1인 약 15,000원" / "무료 입장" / 식사는 ""), transitFromPrev, lat, lng, restaurantOptions를 모두 포함하세요. (현금 전용/권장 실내 유료 시설이면 estimatedCashPerPersonKRW에 입장료 금액을 반드시 포함하세요.)
+4. **필수 필드**: 각 항목에 time, place, areaCity(실제 소재 도시명), memo(변경 사유 및 실내 팁 포함), hoursInfo, visitStatus, paymentType(cash_only|cash_preferred|card_ok), estimatedCashPerPersonKRW, estimatedAdmissionPerPersonKRW(성인 1인 입장료 원화 정수, 무료·식사는 0), admissionFacilityName(복합 무료 공원+유료 시설일 때 유료 시설명만, 그 외 ""), admissionNote("1인 약 15,000원" / "무료 입장" / 식사는 ""), transitFromPrev(1.2km 초과 시 도보 약 5~10분 축소 금지, 실제 도보 시간 또는 대중교통·자차 안내), lat, lng, restaurantOptions를 모두 포함하세요. (현금 전용/권장 실내 유료 시설이면 estimatedCashPerPersonKRW에 입장료 금액을 반드시 포함하세요.)
 
 JSON 형식으로만 반환:
 {
@@ -3781,7 +3786,7 @@ JSON 형식으로만 응답:
   "recommendations": [
     {
       "tierLabel": "실속 추천",
-      "carModelExample": "예: 모닝 / 캐스퍼 (경형)",
+      "carModelExample": "모닝 / 캐스퍼 (경형)",
       "capacityInfo": "성인 2~3명 · 기내용 캐리어 2개",
       "recommendReason": "추천 이유 1~2줄",
       "estimatedTotalKRW": 165000,
@@ -3921,7 +3926,8 @@ JSON 형식으로만 응답:
         Number.isFinite(rawTotal) && rawTotal > 0
           ? Math.max(10000, Math.round(rawTotal / 1000) * 1000)
           : 150000;
-      const carModelExample = String(r.carModelExample || "준중형 세단").trim();
+      const rawModelText = String(r.carModelExample || "준중형 세단").replace(/^예\s*:\s*/i, "").trim();
+      const carModelExample = rawModelText || "준중형 세단";
       const safeFallbackSearch = isDomestic
         ? `https://search.naver.com/search.naver?query=${encodeURIComponent(`${areaText} ${carModelExample}${winterQuery} 렌트카 예약${dateQuery}`)}`
         : `https://www.klook.com/ko/search/result/?query=${encodeURIComponent(`${areaText} ${carModelExample} 렌트카`)}`;
