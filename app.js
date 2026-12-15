@@ -1839,6 +1839,56 @@
       ""
     ).trim();
 
+    // 0) 장소명이 이미 확정된 숙소명과 일치할 경우:
+    //    그날의 당일치기/이동 목적지 도시명(예: '오타루')을 붙이지 않고 해당 숙소의 실제 숙박 거점 도시명 유지 또는 호텔명 그대로 검색
+    const confirmedEntries = Object.entries(state.hotels?.confirmedByKey || {}).filter(
+      ([, conf]) => conf && String(conf.name || "").trim()
+    );
+    if (confirmedEntries.length > 0 && targetName) {
+      const normalizedTarget = targetName.toLowerCase();
+      const preferredNightKey = item?.lodgingNightKey ? String(item.lodgingNightKey) : "";
+      const matchedEntry =
+        (preferredNightKey &&
+          confirmedEntries.find(([k, c]) => {
+            const cName = String(c.name || "").trim().toLowerCase();
+            return k === preferredNightKey && (cName === normalizedTarget || normalizedTarget.includes(cName));
+          })) ||
+        confirmedEntries.find(([, c]) => {
+          const cName = String(c.name || "").trim().toLowerCase();
+          return (
+            cName === normalizedTarget ||
+            (cName.length >= 2 && normalizedTarget.includes(cName)) ||
+            (normalizedTarget.length >= 2 && cName.includes(normalizedTarget))
+          );
+        });
+
+      if (matchedEntry) {
+        const [matchedNightKey] = matchedEntry;
+        const rawBaseArea = String(getLocationForNightKey(matchedNightKey) || "").trim();
+        let hotelBaseCity = "";
+        if (tripDestCity && rawBaseArea.includes(tripDestCity)) {
+          hotelBaseCity = tripDestCity;
+        } else {
+          const subTok = extractSubRegionToken(rawBaseArea);
+          if (subTok) {
+            hotelBaseCity = subTok;
+          } else if (rawBaseArea) {
+            hotelBaseCity = rawBaseArea.replace(/[·,/|()]+/g, " ").trim().split(/\s+/)[0] || "";
+          }
+        }
+        if (!hotelBaseCity) hotelBaseCity = tripDestCity;
+
+        if (!hotelBaseCity || targetName.includes(hotelBaseCity)) {
+          return targetName;
+        }
+        // 이미 영문/한자/일어로 도시명이 포함된 호텔명(예: Sapporo, 札幌 등)이면 그대로 검색
+        if (/sapporo|札幌|otaru|小樽|tokyo|東京|osaka|大阪|kyoto|京都|fukuoka|福岡/i.test(targetName)) {
+          return targetName;
+        }
+        return `${hotelBaseCity} ${targetName}`;
+      }
+    }
+
     // 1) 아이템 자체 areaCity(백엔드 지정)가 여행 대표 도시와 다른 외곽·인근 도시인 경우
     const explicitAreaCity = String(item?.areaCity || "").trim();
     if (explicitAreaCity && explicitAreaCity !== tripDestCity) {
