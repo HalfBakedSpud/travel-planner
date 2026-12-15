@@ -84,6 +84,7 @@
     forecastType: "",
     tempMinOverall: null,
     tempMaxOverall: null,
+    coords: null,
     overallSummary: "",
     outfitGuide: "",
     weatherPackingList: [],
@@ -97,6 +98,7 @@
     winterGear: false,
     winterGearManual: false,
     summary: "",
+    usedModel: "",
     rentalDays: 1,
     platformLinks: [],
     linksDirty: false,
@@ -588,6 +590,7 @@
     rentalExternalLinks: document.getElementById("rentalExternalLinks"),
     rentalResultsWrap: document.getElementById("rentalResultsWrap"),
     rentalSummaryText: document.getElementById("rentalSummaryText"),
+    rentalUsedModelBadge: document.getElementById("rentalUsedModelBadge"),
     rentalRecommendList: document.getElementById("rentalRecommendList"),
     confirmedRentalBox: document.getElementById("confirmedRentalBox"),
     confirmedRentalTierBadge: document.getElementById("confirmedRentalTierBadge"),
@@ -633,6 +636,7 @@
     rainyPlanBError: document.getElementById("rainyPlanBError"),
     rainyPlanBComparisonWrap: document.getElementById("rainyPlanBComparisonWrap"),
     rainyPlanBReason: document.getElementById("rainyPlanBReason"),
+    rainyPlanBUsedModelBadge: document.getElementById("rainyPlanBUsedModelBadge"),
     rainyOriginalList: document.getElementById("rainyOriginalList"),
     rainyPlanBList: document.getElementById("rainyPlanBList"),
     cancelRainyPlanBBtn: document.getElementById("cancelRainyPlanBBtn"),
@@ -1337,6 +1341,13 @@
           forecastType: typeof rawW.forecastType === "string" ? rawW.forecastType : "",
           tempMinOverall: typeof rawW.tempMinOverall === "number" ? rawW.tempMinOverall : null,
           tempMaxOverall: typeof rawW.tempMaxOverall === "number" ? rawW.tempMaxOverall : null,
+          coords:
+            rawW.coords &&
+            typeof rawW.coords === "object" &&
+            Number.isFinite(Number(rawW.coords.lat)) &&
+            Number.isFinite(Number(rawW.coords.lng))
+              ? { lat: Number(rawW.coords.lat), lng: Number(rawW.coords.lng) }
+              : null,
           overallSummary: typeof rawW.overallSummary === "string" ? rawW.overallSummary : "",
           outfitGuide: typeof rawW.outfitGuide === "string" ? rawW.outfitGuide : "",
           weatherPackingList: Array.isArray(rawW.weatherPackingList) ? rawW.weatherPackingList : [],
@@ -1367,6 +1378,7 @@
           winterGear: Boolean(rawR.winterGear),
           winterGearManual: Boolean(rawR.winterGearManual),
           summary: typeof rawR.summary === "string" ? rawR.summary : "",
+          usedModel: typeof rawR.usedModel === "string" ? rawR.usedModel : "",
           rentalDays: Number(rawR.rentalDays) || 1,
           platformLinks: Array.isArray(rawR.platformLinks) ? rawR.platformLinks : [],
           linksDirty: Boolean(rawR.linksDirty),
@@ -8889,6 +8901,13 @@
       state.weather = {
         key,
         city: data.city || city,
+        coords:
+          data.coords &&
+          typeof data.coords === "object" &&
+          Number.isFinite(Number(data.coords.lat)) &&
+          Number.isFinite(Number(data.coords.lng))
+            ? { lat: Number(data.coords.lat), lng: Number(data.coords.lng) }
+            : null,
         forecastType: data.forecastType || "seasonal_historical",
         tempMinOverall: data.tempMinOverall,
         tempMaxOverall: data.tempMaxOverall,
@@ -9014,6 +9033,10 @@
     pendingPlanBResult = null;
     el.applyRainyPlanBBtn.hidden = true;
     el.rainyPlanBComparisonWrap.hidden = true;
+    if (el.rainyPlanBUsedModelBadge) {
+      el.rainyPlanBUsedModelBadge.hidden = true;
+      el.rainyPlanBUsedModelBadge.textContent = "";
+    }
     showHint(el.rainyPlanBError, "");
     el.rainyPlanBSubtitle.textContent = `Day ${state.activeDay} (${isoDate}) ${destination} · 확정 숙소·식당 동선은 유지하고 야외 일정을 실내 명소로 대체합니다.`;
     el.rainyPlanBModal.hidden = false;
@@ -9041,6 +9064,16 @@
 
       pendingPlanBResult = { dayKey, destination, items: data.items };
       el.rainyPlanBReason.textContent = data.planBReason || "";
+      if (el.rainyPlanBUsedModelBadge) {
+        const modelLabel = formatUsedModelLabel(data);
+        if (modelLabel) {
+          el.rainyPlanBUsedModelBadge.textContent = `AI 모델: ${modelLabel}`;
+          el.rainyPlanBUsedModelBadge.hidden = false;
+        } else {
+          el.rainyPlanBUsedModelBadge.textContent = "";
+          el.rainyPlanBUsedModelBadge.hidden = true;
+        }
+      }
       renderRainyCompareItems(el.rainyOriginalList, items);
       renderRainyCompareItems(el.rainyPlanBList, data.items);
       el.rainyPlanBComparisonWrap.hidden = false;
@@ -9346,6 +9379,16 @@
     if (recs.length > 0) {
       el.rentalResultsWrap.hidden = false;
       el.rentalSummaryText.textContent = rental.summary || "";
+      if (el.rentalUsedModelBadge) {
+        const modelLabel = formatUsedModelLabel(rental.usedModel);
+        if (modelLabel) {
+          el.rentalUsedModelBadge.textContent = `AI 모델: ${modelLabel}`;
+          el.rentalUsedModelBadge.hidden = false;
+        } else {
+          el.rentalUsedModelBadge.textContent = "";
+          el.rentalUsedModelBadge.hidden = true;
+        }
+      }
       el.rentalRecommendList.innerHTML = "";
       recs.forEach((rec) => {
         const li = document.createElement("li");
@@ -9430,6 +9473,10 @@
       });
     } else {
       el.rentalResultsWrap.hidden = true;
+      if (el.rentalUsedModelBadge) {
+        el.rentalUsedModelBadge.hidden = true;
+        el.rentalUsedModelBadge.textContent = "";
+      }
     }
   }
 
@@ -9672,6 +9719,7 @@
       }
 
       state.rentalCar.summary = data.summary || "";
+      state.rentalCar.usedModel = formatUsedModelLabel(data);
       state.rentalCar.rentalDays = data.rentalDays || totalDays;
       state.rentalCar.platformLinks = Array.isArray(data.platformLinks) ? data.platformLinks : [];
       state.rentalCar.linksDirty = false;

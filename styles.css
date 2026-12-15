@@ -4247,6 +4247,26 @@ button {
   overflow-y: auto;
 }
 
+.rental-results-summary-row,
+.rainy-reason-header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.rental-results-summary-row .ai-results-summary {
+  margin: 0;
+  flex: 1 1 220px;
+}
+
+.rainy-reason-header-row .rainy-reason-box {
+  margin: 0;
+  flex: 1 1 240px;
+}
+
 .rainy-reason-box {
   margin: 0 0 12px;
   padding: 11px 14px;
