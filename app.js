@@ -374,6 +374,7 @@
     aiResultsTitle: document.getElementById("aiResultsTitle"),
     aiResultsSummary: document.getElementById("aiResultsSummary"),
     aiResultsMeta: document.getElementById("aiResultsMeta"),
+    flightUsedModelBadge: document.getElementById("flightUsedModelBadge"),
     aiResultsToggleBtn: document.getElementById("aiResultsToggleBtn"),
     aiRecommendList: document.getElementById("aiRecommendList"),
     confirmedFlightBox: document.getElementById("confirmedFlightBox"),
@@ -430,6 +431,7 @@
     domAiResultsWrap: document.getElementById("domAiResultsWrap"),
     domAiResultsSummary: document.getElementById("domAiResultsSummary"),
     domAiResultsMeta: document.getElementById("domAiResultsMeta"),
+    domFlightUsedModelBadge: document.getElementById("domFlightUsedModelBadge"),
     domAiResultsToggleBtn: document.getElementById("domAiResultsToggleBtn"),
     domAiRecommendList: document.getElementById("domAiRecommendList"),
     confirmedDomTransportBox: document.getElementById("confirmedDomTransportBox"),
@@ -5538,6 +5540,7 @@
 
     if (list.length === 0) {
       el.aiResultsWrap.hidden = true;
+      if (el.flightUsedModelBadge) el.flightUsedModelBadge.hidden = true;
       showHint(el.aiRecommendError, "추천할 수 있는 항공편 결과를 찾지 못했습니다.");
       return;
     }
@@ -5548,6 +5551,16 @@
         : "AI 맞춤 가성비 추천 TOP 5";
     el.aiResultsSummary.textContent = data.summary || "일정·소요 시간·가격을 종합 분석한 추천 결과입니다.";
     el.aiResultsMeta.textContent = `성인 ${adults}명 · ${data.totalFound || list.length}개 중 TOP ${list.length}`;
+    if (el.flightUsedModelBadge) {
+      const modelLabel = formatUsedModelLabel(data);
+      if (modelLabel) {
+        el.flightUsedModelBadge.textContent = `AI 모델: ${modelLabel}`;
+        el.flightUsedModelBadge.hidden = false;
+      } else {
+        el.flightUsedModelBadge.textContent = "";
+        el.flightUsedModelBadge.hidden = true;
+      }
+    }
 
     list.forEach((rec) => {
       const li = document.createElement("li");
@@ -6061,8 +6074,9 @@
     saveState();
     updateSectionCollapseUI("flight");
 
-    if (flight.aiResult && Array.isArray(flight.aiResult.recommendations) && flight.aiResult.recommendations.length > 0) {
-      renderAiRecommendations(flight.aiResult, { preserveCollapsed: true });
+    const flightAiResult = state.flight?.aiResult;
+    if (flightAiResult && Array.isArray(flightAiResult.recommendations) && flightAiResult.recommendations.length > 0) {
+      renderAiRecommendations(flightAiResult, { preserveCollapsed: true });
     } else {
       el.aiResultsWrap.hidden = true;
       el.aiRecommendList.innerHTML = "";
@@ -6074,8 +6088,9 @@
     saveState();
     updateSectionCollapseUI("domTransport");
 
-    if (dom.aiResult && Array.isArray(dom.aiResult.recommendations) && dom.aiResult.recommendations.length > 0) {
-      renderDomAiRecommendations(dom.aiResult, { preserveCollapsed: true });
+    const domAiResult = state.domesticTransport?.aiResult;
+    if (domAiResult && Array.isArray(domAiResult.recommendations) && domAiResult.recommendations.length > 0) {
+      renderDomAiRecommendations(domAiResult, { preserveCollapsed: true });
     } else {
       el.domAiResultsWrap.hidden = true;
       el.domAiRecommendList.innerHTML = "";
@@ -7317,12 +7332,23 @@
     const adults = Math.max(1, Math.min(8, Number(data?.adults || getCurrentAdults()) || 1));
     if (list.length === 0) {
       el.domAiResultsWrap.hidden = true;
+      if (el.domFlightUsedModelBadge) el.domFlightUsedModelBadge.hidden = true;
       el.domAiRecommendList.innerHTML = "";
       return;
     }
 
     el.domAiResultsSummary.textContent = data.summary || "시간·가격·출근 일정을 종합 분석한 결과입니다.";
     el.domAiResultsMeta.textContent = `성인 ${adults}명 · TOP ${list.length}`;
+    if (el.domFlightUsedModelBadge) {
+      const modelLabel = formatUsedModelLabel(data);
+      if (modelLabel) {
+        el.domFlightUsedModelBadge.textContent = `AI 모델: ${modelLabel}`;
+        el.domFlightUsedModelBadge.hidden = false;
+      } else {
+        el.domFlightUsedModelBadge.textContent = "";
+        el.domFlightUsedModelBadge.hidden = true;
+      }
+    }
     el.domAiRecommendList.innerHTML = "";
 
     list.forEach((rec) => {
@@ -8974,7 +9000,16 @@
       ? state.weather.daily.find((d) => d.date === isoDate || Number(d.day) === Number(state.activeDay))
       : null;
 
-    const confirmedHotel = state.hotels.confirmedByKey?.[dayKey]?.name || state.hotels.confirmedByKey?.all?.name || "";
+    const stayHotelName = state.hotels.confirmedByKey?.[dayKey]?.name || state.hotels.confirmedByKey?.all?.name || "";
+    const prevNightNum = Number(dayKey) - 1;
+    const checkoutHotelName =
+      prevNightNum >= 1
+        ? state.hotels.confirmedByKey?.[String(prevNightNum)]?.name || state.hotels.confirmedByKey?.all?.name || ""
+        : "";
+    const confirmedHotel =
+      checkoutHotelName && stayHotelName && checkoutHotelName !== stayHotelName
+        ? `오전 체크아웃: ${checkoutHotelName} / 숙박: ${stayHotelName}`
+        : stayHotelName || checkoutHotelName || "";
 
     pendingPlanBResult = null;
     el.applyRainyPlanBBtn.hidden = true;
@@ -9051,8 +9086,10 @@
         restaurantOptions: restOpts,
         selectedRestaurantRank: restOpts.length > 0 ? (restOpts[0].rank || 1) : null,
         city: destination,
+        areaCity: String(item.areaCity || "").trim(),
       };
     });
+    syncAllConfirmedHotelsToSchedules();
     syncAllMealExpensesFromItinerary({ replaceExistingMealExpenses: true });
     syncAllAdmissionExpensesFromItinerary({ replaceExistingAdmissionExpenses: true });
     saveState();
